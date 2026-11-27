@@ -255,15 +255,22 @@ public struct Switcher: Sendable {
     /// Finishes a Claude switch cut short by the app quitting or a failed rollback, in the default context and each of
     /// `contexts`; run at launch, under Claude Code's locks.
     public func settleInterruptedSwitch(contexts: [ToolContext] = []) async {
-        for switcher in [self] + contexts.filter({ $0.tool == .claude && !$0.isDefault }).map(scoped) {
-            _ = try? await vault.exclusive(.claude) {
-                guard FileManager.default.fileExists(atPath: switcher.journalURL.path),
-                      let held = await ClaudeLocks(configHome: switcher.claude.configHome, configURL: switcher.claude.configURL,
-                                                   timing: lockTiming, now: now).acquire() else { return }
-                defer { held.release() }
-                _ = await switcher.settleClaude()
-            }
+        for context in [.default(.claude)] + contexts.filter({ $0.tool == .claude && !$0.isDefault }) {
+            _ = await settleInterruptedSwitch(in: context)
         }
+    }
+
+    /// Finishes a Claude switch cut short in `context`, under Claude Code's locks. -> false while its journal is still
+    /// there (the Keychain unreadable, Claude Code's locks or the vault's busy), so the live login may not match its account.
+    public func settleInterruptedSwitch(in context: ToolContext) async -> Bool {
+        let switcher = scoped(context)
+        return (try? await vault.exclusive(.claude) {
+            guard FileManager.default.fileExists(atPath: switcher.journalURL.path) else { return true }
+            guard let held = await ClaudeLocks(configHome: switcher.claude.configHome, configURL: switcher.claude.configURL,
+                                               timing: lockTiming, now: now).acquire() else { return false }
+            defer { held.release() }
+            return await switcher.settleClaude()
+        }) ?? false
     }
 
     // MARK: - Claude journal

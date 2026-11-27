@@ -19,31 +19,43 @@ func fail(_ text: String) -> Never {
     exit(1)
 }
 
+if let text = ArgusCLI.informational(arguments, version: version) {
+    print(text)
+    exit(0)
+}
 // The app moves a Magpie Lite folder over only while Argus has none, so the CLI never creates it first.
-guard fm.fileExists(atPath: supportRoot.path) || arguments.contains(where: { ["-h", "--help", "help", "-V", "--version"].contains($0) }) else {
-    fail("Argus has no saved logins on this Mac yet: open Argus once first.")
-}
-// A save or switch writes several stores in turn: Ctrl-C or a dropped SSH session must not stop it halfway.
+guard fm.fileExists(atPath: supportRoot.path) else { fail("Argus has no saved logins on this Mac yet: open Argus once first.") }
+
+// A save or switch writes several stores in turn: Ctrl-C, Ctrl-Z or a dropped SSH session must not stop it halfway.
+// A handler, not SIG_IGN, since `exec` resets handlers: `security` and a restarted Codex daemon start with the defaults.
+let held: [Int32] = [SIGINT, SIGHUP, SIGTERM, SIGQUIT, SIGTSTP, SIGPIPE]
 if ArgusCLI.changes(arguments) {
-    for sig in [SIGINT, SIGHUP, SIGTERM, SIGPIPE] { signal(sig, SIG_IGN) }
+    for sig in held { signal(sig) { _ in } }
 }
+
+// The app's settings (its profiles): `.standard` when the CLI's main bundle is the app itself, else the app's domain by name.
+let appID = "io.github.simonren.Argus"
+let defaults = Bundle.main.bundleIdentifier == appID ? .standard : UserDefaults(suiteName: appID) ?? .standard
 let home = fm.homeDirectoryForCurrentUser
-// The default profile is the variable unset: ~/.codex, as the app sees it when opened from Finder. A shell's CODEX_HOME
-// only picks a profile (ArgusCLI), so it never turns another folder's login into the default's.
-let env = ToolEnvironment(home: home, codexHome: home.appending(path: ".codex", directoryHint: .isDirectory), user: NSUserName(),
-                          keychain: .login, security: SecurityCLI())
+// The default profile is the folder the app reads as its default (recorded at its launch), else ~/.codex. A shell's
+// CODEX_HOME only picks a profile (ArgusCLI), so it never turns another folder's login into the default's.
+let codexHome = defaults.string(forKey: ArgusCLI.codexHomeKey).map { URL(fileURLWithPath: $0, isDirectory: true) }
+    ?? home.appending(path: ".codex", directoryHint: .isDirectory)
+let env = ToolEnvironment(home: home, codexHome: codexHome, user: NSUserName(), keychain: .login, security: SecurityCLI())
 let vault: Vault
 do {
     vault = try Vault(supportRoot: supportRoot)
 } catch {
     fail("Argus can't open its vault: \(error)")
 }
-// The app's settings (its profiles): `.standard` when the CLI's main bundle is the app itself, else the app's domain by name.
-let appID = "io.github.simonren.Argus"
-let defaults = Bundle.main.bundleIdentifier == appID ? .standard : UserDefaults(suiteName: appID) ?? .standard
 let cli = ArgusCLI(env: env, vault: vault, defaults: defaults, processes: .system,
                    readingsFile: supportRoot.appending(path: "readings.json"), shell: ProcessInfo.processInfo.environment,
-                   version: version, restartDaemon: { context in await CodexDaemon.restart(context, env: env) },
+                   version: version, restartDaemon: { context in
+                       // The switch is written: the app hears of it now, and the restart (up to minutes) can be interrupted.
+                       notify_post(ArgusCLI.changedNotification)
+                       for sig in held { signal(sig, SIG_DFL) }
+                       return await CodexDaemon.restart(context, env: env)
+                   },
                    out: { print($0) }, err: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) })
 let outcome = await cli.run(arguments)
 if outcome.changed { notify_post(ArgusCLI.changedNotification) }

@@ -6,7 +6,10 @@ import Foundation
 @MainActor
 public struct ArgusCLI {
     /// The Darwin notification argus-cli posts after a save or switch; the running app re-reads the vault and live logins.
-    public static let changedNotification = "io.github.simonren.Argus.changed"
+    nonisolated public static let changedNotification = "io.github.simonren.Argus.changed"
+    /// The app's settings key for the folder its default Codex profile is (its `CODEX_HOME`, else `~/.codex`), written at
+    /// launch so argus-cli's default is the same folder.
+    nonisolated public static let codexHomeKey = "defaultCodexHome"
 
     public static let usage = """
         usage: argus-cli list [<tool>] [-p <profile>] [--json]
@@ -75,7 +78,15 @@ public struct ArgusCLI {
         }
     }
 
-    /// Whether `arguments` save or switch: the executable ignores Ctrl-C and hangups while one runs.
+    /// The usage or the version when `arguments` ask for one; nil otherwise. The executable answers these before it
+    /// opens anything, so they never create Argus's folder.
+    public static func informational(_ arguments: [String], version: String) -> String? {
+        if arguments.first == "help" || arguments.contains(where: { $0 == "-h" || $0 == "--help" }) { return usage }
+        if arguments.contains(where: { $0 == "-V" || $0 == "--version" }) { return version }
+        return nil
+    }
+
+    /// Whether `arguments` save or switch: the executable holds off Ctrl-C, Ctrl-Z and hangups while one runs.
     public static func changes(_ arguments: [String]) -> Bool {
         var rest = arguments[...]
         while let word = rest.popFirst() {
@@ -98,16 +109,14 @@ public struct ArgusCLI {
     }
 
     private func dispatch(_ arguments: [String]) async throws -> Outcome {
+        if let text = Self.informational(arguments, version: version) {
+            out(text)
+            return Outcome(status: 0, changed: false)
+        }
         var positional: [String] = [], profile: String?, json = false
         var rest = arguments[...]
         while let word = rest.popFirst() {
             switch word {
-            case "-h", "--help", "help":
-                out(Self.usage)
-                return Outcome(status: 0, changed: false)
-            case "-V", "--version":
-                out(version)
-                return Outcome(status: 0, changed: false)
             case "--json":
                 json = true
             case "-p", "--profile":
@@ -172,8 +181,10 @@ public struct ArgusCLI {
         guard tool.supportsContexts, let value = shell[tool.contextVariable], !value.isEmpty else { return .default(tool) }
         // Exact text: Claude Code names its Keychain item after it, so `/x` and `/x/` are two logins.
         if let match = contexts.first(where: { $0.path == value }) { return match }
-        if tool == .codex, URL(fileURLWithPath: value).resolvingSymlinksInPath().path == env.codexHome.resolvingSymlinksInPath().path {
-            return .default(tool)
+        // Codex reads the folder itself, so `/x/` or a link to it is the same login (as the app's Add context holds).
+        if tool == .codex {
+            func folder(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
+            if let match = contexts.first(where: { folder($0.path ?? env.codexHome.path) == folder(value) }) { return match }
         }
         throw Failure(2, "\(tool.contextVariable) is \(value), which isn't an Argus profile of \(tool.displayName). "
             + "Add it in Argus, or pick a profile with -p (\(names)).")
@@ -186,6 +197,8 @@ public struct ArgusCLI {
             if case .valid(let e) = entry, e.identity.isComplete { e } else { nil }
         }
         let q = query.lowercased()
+        // An empty name (an unset shell variable) would be the start of every email.
+        guard !q.trimmingCharacters(in: .whitespaces).isEmpty else { throw Failure(2, "Name the account to switch to.") }
         let tests: [(VaultEnvelope) -> Bool] = [
             { $0.label.lowercased() == q },
             { $0.label.lowercased().prefix { $0 != "@" } == q },
@@ -221,8 +234,12 @@ public struct ArgusCLI {
     }
 
     private func save(_ context: ToolContext) async throws -> Outcome {
-        // A switch cut short there would have the Keychain and the account record disagree; it is finished first.
-        if context.tool == .claude { await switcher.settleInterruptedSwitch(contexts: [context]) }
+        // A switch cut short there would have the Keychain and the account record disagree; it is finished first, and
+        // the login isn't saved while it can't be.
+        if context.tool == .claude, await !switcher.settleInterruptedSwitch(in: context) {
+            throw Failure(1, "\(Self.named(context)) wasn't saved: an earlier switch there couldn't be finished yet, so its login "
+                + "may not match its account. Try again in a moment.")
+        }
         switch await vault.saveLive(adapter(context), in: context) {
         case .refused(let why):
             throw Failure(1, "\(Self.named(context)) wasn't saved: \(why).")

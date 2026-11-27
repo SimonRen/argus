@@ -19,6 +19,7 @@ A launching process could also promote another's staged file while that write is
 - The lock files are `vault/claude.lock`, `vault/codex.lock` and `vault/agy.lock`, mode 0600, and are never removed. They sit beside the app's single-instance `vault/.lock`, which argus-cli never takes.
 - `flock` belongs to the open file, so two `Vault` instances on one folder exclude each other in one process. The tests use that to stand for two processes.
 - A lock held by a crashed process is released by the kernel.
-- A busy switch is refused ("Nothing was written"), and a busy Save is refused with the same text. A busy renewal or sync-back is skipped and retried at the next batch.
+- Once the lock is held, the tool's staged files are settled before the body runs. No write is under way then, so a leftover is a write the other process staged and never committed, such as a renewal's rotated token when the app died mid-commit. It must win over the committed copy before a switch reads it.
+- A busy switch is refused ("Nothing was written"), and a busy Save is refused with the same text. A busy renewal or sync-back is skipped and retried at the next batch. A busy Remove says so, and a busy Undo keeps the removed bytes and its banner for another try.
 - Risk: polling is unfair, so a section that waits behind a long run of the other process's sections can time out. It is rare at one owner's pace, and the operation retries.
 - Builds of Argus before this lock ignore it. argus-cli ships inside the app bundle, so the two are always the same version.

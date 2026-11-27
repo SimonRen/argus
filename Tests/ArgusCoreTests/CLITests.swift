@@ -28,8 +28,9 @@ fileprivate final class Rig {
     private(set) var out: [String] = []
     private(set) var err: [String] = []
 
-    init() throws {
-        box = try TestSandbox(security: ScriptedSecurity([.exited(status: 44, stdout: Data(), stderr: Data())]))
+    /// `keychainStatus`: what every `security` call exits with (44: no such item; 51: can't be read).
+    init(keychainStatus: Int32 = 44) throws {
+        box = try TestSandbox(security: ScriptedSecurity([.exited(status: keychainStatus, stdout: Data(), stderr: Data())]))
         vault = try Vault(supportRoot: box.supportRoot, lockWait: .milliseconds(300))
         defaults = UserDefaults(suiteName: "argus-cli-test-\(UUID().uuidString)")!
         work = ToolContext(tool: .codex, path: box.root.appending(path: "codex-work").path, name: "Work")
@@ -124,6 +125,14 @@ fileprivate actor Gate {
         #expect(await rig.run("save", "codex").status == 0)
         #expect(await rig.saved(.default(.codex)) == ["a@example.com"])
 
+        // Codex reads the folder itself: a trailing slash or a link names the same profile.
+        try FileManager.default.createSymbolicLink(atPath: rig.box.root.appending(path: "work-link").path, withDestinationPath: rig.work.path!)
+        for alias in [rig.work.path! + "/", rig.box.root.appending(path: "work-link").path] {
+            rig.shell = ["CODEX_HOME": alias]
+            #expect(await rig.run("save", "codex").status == 0, "\(alias)")
+        }
+        #expect(await rig.saved(.default(.codex)) == ["a@example.com"])
+
         rig.shell = ["CODEX_HOME": "/elsewhere"]
         #expect(await rig.run("save", "codex") == .init(status: 2, changed: false))
         #expect(rig.stderr.contains("CODEX_HOME is /elsewhere, which isn't an Argus profile of Codex"))
@@ -147,6 +156,9 @@ fileprivate actor Gate {
         #expect(await rig.run("switch", "codex", "ann") == .init(status: 2, changed: false))
         #expect(rig.stderr.contains("matches several saved accounts of Codex (Default): anna@example.com ("))
         #expect(rig.stderr.contains("annabel@example.com ("))
+        #expect(await rig.run("switch", "codex", "").status == 2)
+        #expect(rig.stderr == "Name the account to switch to.")
+        #expect(await rig.run("switch", "codex", "help").status == 2)
         #expect(await rig.run("switch", "codex", "zed").status == 2)
         #expect(rig.stderr.contains("Saved: anna@example.com, annabel@example.com, carl@other.org."))
         #expect(rig.liveTag() == "c")
@@ -170,6 +182,15 @@ fileprivate actor Gate {
         try await held.value
         #expect(await rig.run("switch", "codex", "a").status == 0)
         #expect(rig.liveTag() == "a")
+    }
+
+    @Test func `REQ/F10-AC-10.c1 a Claude save is refused while an earlier switch there can't be finished`() async throws {
+        let rig = try Rig(keychainStatus: 51)
+        try FileManager.default.createDirectory(at: rig.box.home.appending(path: ".claude"), withIntermediateDirectories: true)
+        try Data(#"{"target":"x","keychainBefore":null,"accountBefore":null}"#.utf8).write(to: rig.box.supportRoot.appending(path: "vault/claude-switch.json"))
+        #expect(await rig.run("save", "claude") == .init(status: 1, changed: false))
+        #expect(rig.stderr.contains("an earlier switch there couldn't be finished yet"))
+        #expect(await rig.saved(.default(.claude)).isEmpty)
     }
 
     @Test func `REQ/F10-AC-10.c5 a Codex switch restarts that profile's running app-server`() async throws {
@@ -227,6 +248,10 @@ fileprivate actor Gate {
         }
         #expect(await rig.run("--version").status == 0)
         #expect(rig.stdout == "9.9.9")
+        #expect(ArgusCLI.informational(["switch", "codex", "--help"], version: "1") == ArgusCLI.usage)
+        #expect(ArgusCLI.informational(["help"], version: "1") == ArgusCLI.usage)
+        #expect(ArgusCLI.informational(["switch", "codex", "help"], version: "1") == nil)
+        #expect(ArgusCLI.informational(["list"], version: "1") == nil)
         #expect(ArgusCLI.changes(["switch", "codex", "a"]) && ArgusCLI.changes(["-p", "x", "save", "codex"]))
         #expect(!ArgusCLI.changes(["list"]) && !ArgusCLI.changes([]))
     }

@@ -203,21 +203,30 @@ extension AccountCommands {
             "Unknown account"
         }
         let vault = vault
-        if let entry = try? await vault.exclusive(key.tool, { try await vault.remove(context, id: key.id) }) {
-            removed = entry
+        do {
+            removed = try await vault.exclusive(key.tool) { try await vault.remove(context, id: key.id) }
             removedEmail = email
-        }
+        } catch let error as VaultError {
+            show(error.reason, problem: true)
+        } catch {}
         await poller.reloadVault()
     }
 
-    /// Writes the removed bytes back unless an entry with that id exists by now; the banner closes either way.
+    /// Writes the removed bytes back unless an entry with that id exists by now; the banner closes then. When the tool
+    /// is busy in another process (argus-cli) or the write fails, the bytes and the banner stay for another try.
     public func undo() async {
-        guard let entry = removed else { return }
+        guard let entry = removed, let email = removedEmail else { return }
         closeUndo()
         begin(.restoring, in: entry.context)
         defer { pending[entry.context] = nil }
         let vault = vault
-        _ = try? await vault.exclusive(entry.tool) { try await vault.restore(entry) }
+        do {
+            _ = try await vault.exclusive(entry.tool) { try await vault.restore(entry) }
+        } catch {
+            removed = entry
+            removedEmail = email
+            show((error as? VaultError)?.reason ?? "Couldn't restore \(email).", problem: true)
+        }
         await poller.reloadVault()
     }
 

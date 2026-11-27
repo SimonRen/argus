@@ -113,6 +113,30 @@ import ArgusCore
 
     // MARK: F07-AC-7.c5
 
+    @Test func `Undo keeps the removed bytes and its banner while another process holds the tool`() async throws {
+        let rig = try PollerRig()
+        let key = try await rig.save(testLogin(.codex, "b"))
+        let bytes = try Data(contentsOf: file(rig, key))
+        // These commands' vault gives up after 0.3 s; the rig's own vault stands for argus-cli holding Codex.
+        let impatient = try Vault(supportRoot: rig.box.supportRoot, lockWait: .milliseconds(300))
+        let cmds = AccountCommands(state: rig.state, poller: rig.poller, vault: impatient, tools: Tool.allCases.map { rig.tools[$0]! },
+                                   switcher: Switcher(env: rig.box.env, vault: impatient, processes: ProcessListing { [] }))
+        await rig.poller.reloadVault()
+        await cmds.remove(key, in: .default(key.tool))
+        let release = TestGate(), started = TestGate()
+        let held = Task { try await rig.vault.exclusive(.codex) { await started.release(); await release.wait() } }
+        await started.wait()
+        await cmds.undo()
+        #expect(!FileManager.default.fileExists(atPath: file(rig, key).path))
+        #expect(cmds.undoBanner == "Removed b@example.com. Its saved login file was deleted.")
+        #expect(cmds.noticeIsProblem && cmds.notice?.contains("busy in another Argus process") == true)
+        await release.release()
+        try await held.value
+        await cmds.undo()
+        #expect(try Data(contentsOf: file(rig, key)) == bytes)
+        #expect(cmds.undoBanner == nil)
+    }
+
     @Test func `REQ/F07-AC-7.c5 Undo writes the removed bytes back and the account returns to the lists and the poll set`() async throws {
         let rig = try PollerRig()
         let key = try await rig.save(testLogin(.codex, "b"))

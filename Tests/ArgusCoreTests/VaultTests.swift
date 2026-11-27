@@ -459,6 +459,20 @@ fileprivate actor Log {
         #expect(await log.items == ["after"])
     }
 
+    @Test func `a write another process staged and never committed is settled before the next body reads`() async throws {
+        let box = try TestSandbox(security: ScriptedSecurity([.timedOut]))
+        let cli = try Vault(supportRoot: box.supportRoot)
+        let live = login(.agy)
+        try await cli.save(.signedIn(live))
+        // The app dies between staging a renewed login and renaming it over the entry.
+        let app = try Vault(supportRoot: box.supportRoot, faults: VaultFaults(failAfterStagedWrite: true))
+        _ = try? await app.replacePayload(.default(.agy), id: live.identity.fileID, bytes: utf8("test-credential-renewed"), origin: .renewal)
+        let read = try await cli.exclusive(.agy) { await cli.entry(.default(.agy), id: live.identity.fileID) }
+        guard case .valid(let current) = read else { Issue.record("not valid"); return }
+        #expect(current.payloadBytes == utf8("test-credential-renewed"))
+        #expect(!files(box, .agy).contains { $0.hasSuffix(".tmp") })
+    }
+
     @Test func `launch leaves a tool's staged files alone while another process holds the tool`() async throws {
         let box = try TestSandbox(security: ScriptedSecurity([.timedOut]))
         let app = try Vault(supportRoot: box.supportRoot)

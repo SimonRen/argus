@@ -105,7 +105,7 @@ public actor Vault {
             try Self.makeOwnerOnlyFolder(Self.folder(vaultURL, .default(tool)))
             // A tool another process is working on is left alone: its staged file may be a write still under way.
             guard let lock = ToolLock.attempt(Self.lockURL(vaultURL, tool)) else { continue }
-            for dir in folders(tool) { Self.settleStagedFiles(in: dir, tool: tool) }
+            settleStagedFiles(tool)
             if tool == .agy { for dir in folders(.agy) { Self.rekeyAgyEntries(in: dir) } }
             lock.release()
         }
@@ -199,6 +199,9 @@ public actor Vault {
             await previous?.value
             let lock = try await ToolLock.acquire(url, waiting: wait, busy: "\(tool.displayName) is busy in another Argus process — try again in a moment. Nothing was written.")
             defer { lock.release() }
+            // A write the other process staged and then died before committing (a renewal's rotated token) is settled
+            // before this body reads the tool's entries; while the lock is held, no write is under way.
+            self.settleStagedFiles(tool)
             return try await body()
         }
         tails[tool] = Task { _ = try? await task.value }
@@ -219,6 +222,10 @@ public actor Vault {
     private nonisolated func folder(_ context: ToolContext) -> URL { Self.folder(vaultURL, context) }
     private func file(_ context: ToolContext, _ id: String) -> URL { folder(context).appending(path: "\(id).json") }
     private static func prev(_ target: URL) -> URL { target.appendingPathExtension("prev") }
+
+    private nonisolated func settleStagedFiles(_ tool: Tool) {
+        for dir in folders(tool) { Self.settleStagedFiles(in: dir, tool: tool) }
+    }
 
     /// The default context's folder, then every other context's on disk, removed contexts' included.
     private nonisolated func folders(_ tool: Tool) -> [URL] {
@@ -421,7 +428,7 @@ struct ToolLock: Sendable {
             let error = errno
             guard error == EWOULDBLOCK || error == EINTR, ContinuousClock.now < deadline else {
                 close(fd)
-                throw VaultError(error == EWOULDBLOCK ? busy : "can't lock the vault (errno \(error))")
+                throw VaultError(error == EWOULDBLOCK || error == EINTR ? busy : "can't lock the vault (errno \(error))")
             }
             try? await Task.sleep(for: .milliseconds(50))
         }

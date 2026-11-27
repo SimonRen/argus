@@ -48,6 +48,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let codexHome = ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0) }
             ?? home.appending(path: ".codex", directoryHint: .isDirectory)
         let env = ToolEnvironment(home: home, codexHome: codexHome, user: NSUserName(), keychain: .login, security: SecurityCLI())
+        // argus-cli's default Codex profile is this same folder.
+        UserDefaults.standard.set(codexHome.path, forKey: ArgusCLI.codexHomeKey)
         let vault: Vault
         do {
             vault = try Vault(supportRoot: supportRoot)
