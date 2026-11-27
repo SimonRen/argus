@@ -421,4 +421,56 @@ fileprivate actor Log {
         try await blocked.value
         #expect(await log.items == ["agy", "claude"])
     }
+
+    // MARK: exclusive section across processes (two vaults on one folder stand for the app and argus-cli)
+
+    @Test func `two vaults on one folder never run bodies for one tool at once`() async throws {
+        let box = try TestSandbox(security: ScriptedSecurity([.timedOut]))
+        let app = try Vault(supportRoot: box.supportRoot), cli = try Vault(supportRoot: box.supportRoot)
+        let gate = Gate(), started = Gate(), log = Log()
+        let held = Task { try await app.exclusive(.claude) { await started.release(); await gate.wait(); await log.add("app") } }
+        await started.wait()
+        let waiting = Task { try await cli.exclusive(.claude) { await log.add("cli") } }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await log.items.isEmpty)
+        try await cli.exclusive(.codex) { await log.add("cli codex") }
+        await gate.release()
+        try await held.value
+        try await waiting.value
+        #expect(await log.items == ["cli codex", "app", "cli"])
+    }
+
+    @Test func `exclusive gives up running nothing when another process holds the tool past the wait`() async throws {
+        let box = try TestSandbox(security: ScriptedSecurity([.timedOut]))
+        let app = try Vault(supportRoot: box.supportRoot)
+        let cli = try Vault(supportRoot: box.supportRoot, lockWait: .milliseconds(200))
+        let gate = Gate(), started = Gate(), log = Log()
+        let held = Task { try await app.exclusive(.codex) { await started.release(); await gate.wait() } }
+        await started.wait()
+        await #expect(throws: VaultError.self) { try await cli.exclusive(.codex) { await log.add("ran") } }
+        do {
+            try await cli.exclusive(.codex) {}
+        } catch let error as VaultError {
+            #expect(error.reason.contains("busy in another Argus process"))
+        }
+        await gate.release()
+        try await held.value
+        try await cli.exclusive(.codex) { await log.add("after") }
+        #expect(await log.items == ["after"])
+    }
+
+    @Test func `launch leaves a tool's staged files alone while another process holds the tool`() async throws {
+        let box = try TestSandbox(security: ScriptedSecurity([.timedOut]))
+        let app = try Vault(supportRoot: box.supportRoot)
+        let gate = Gate(), started = Gate()
+        let held = Task { try await app.exclusive(.agy) { await started.release(); await gate.wait() } }
+        await started.wait()
+        try box.write("support/vault/agy/\(String(repeating: "a", count: 64)).json.mid-write.tmp", "{")
+        _ = try Vault(supportRoot: box.supportRoot)
+        #expect(files(box, .agy).contains { $0.hasSuffix(".tmp") })
+        await gate.release()
+        try await held.value
+        _ = try Vault(supportRoot: box.supportRoot)
+        #expect(!files(box, .agy).contains { $0.hasSuffix(".tmp") })
+    }
 }

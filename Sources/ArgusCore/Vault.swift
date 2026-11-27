@@ -86,12 +86,16 @@ public actor Vault {
     public nonisolated let vaultURL: URL
     let now: @Sendable () -> Date
     let faults: VaultFaults
+    /// How long `exclusive` waits for another process (the app, argus-cli) to finish with the tool.
+    let lockWait: Duration
     private var tails: [Tool: Task<Void, Never>] = [:]
 
-    public init(supportRoot: URL, now: @escaping @Sendable () -> Date = { Date() }, faults: VaultFaults = VaultFaults()) throws {
+    public init(supportRoot: URL, now: @escaping @Sendable () -> Date = { Date() }, faults: VaultFaults = VaultFaults(),
+                lockWait: Duration = .seconds(30)) throws {
         vaultURL = supportRoot.appending(path: "vault", directoryHint: .isDirectory)
         self.now = now
         self.faults = faults
+        self.lockWait = lockWait
         try Self.makeOwnerOnlyFolder(vaultURL)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -99,9 +103,12 @@ public actor Vault {
         try? url.setResourceValues(values)   // best effort: some volumes refuse it, and the vault must still open
         for tool in Tool.allCases {
             try Self.makeOwnerOnlyFolder(Self.folder(vaultURL, .default(tool)))
+            // A tool another process is working on is left alone: its staged file may be a write still under way.
+            guard let lock = ToolLock.attempt(Self.lockURL(vaultURL, tool)) else { continue }
             for dir in folders(tool) { Self.settleStagedFiles(in: dir, tool: tool) }
+            if tool == .agy { for dir in folders(.agy) { Self.rekeyAgyEntries(in: dir) } }
+            lock.release()
         }
-        for dir in folders(.agy) { Self.rekeyAgyEntries(in: dir) }
     }
 
     /// The context's saved logins.
@@ -182,11 +189,16 @@ public actor Vault {
         return true
     }
 
-    /// Runs `body` after every earlier body for `tool` has finished, to completion even if the caller is cancelled.
+    /// Runs `body` after every earlier body for `tool` has finished, to completion even if the caller is cancelled, while
+    /// holding the tool's lock file, so a body in another process (the app, argus-cli) never interleaves with it either.
+    /// Throws, running nothing, when the other process holds the tool for longer than `lockWait`.
     public func exclusive<T: Sendable>(_ tool: Tool, _ body: @escaping @Sendable () async throws -> T) async throws -> T {
         let previous = tails[tool]
+        let url = Self.lockURL(vaultURL, tool), wait = lockWait
         let task = Task<T, Error> {
             await previous?.value
+            let lock = try await ToolLock.acquire(url, waiting: wait, busy: "\(tool.displayName) is busy in another Argus process — try again in a moment. Nothing was written.")
+            defer { lock.release() }
             return try await body()
         }
         tails[tool] = Task { _ = try? await task.value }
@@ -200,6 +212,9 @@ public actor Vault {
         guard let path = context.path else { return root }
         return root.appending(path: String(sha256Hex(Data(path.utf8)).prefix(16)), directoryHint: .isDirectory)
     }
+
+    /// `vault/<tool>.lock`, beside the app's single-instance `vault/.lock`.
+    private static func lockURL(_ vaultURL: URL, _ tool: Tool) -> URL { vaultURL.appending(path: "\(tool.rawValue).lock") }
 
     private nonisolated func folder(_ context: ToolContext) -> URL { Self.folder(vaultURL, context) }
     private func file(_ context: ToolContext, _ id: String) -> URL { folder(context).appending(path: "\(id).json") }
@@ -373,6 +388,44 @@ func writeFileAtomically(_ data: Data, to target: URL, flush: Bool = true) -> Bo
         return false
     }
     return true
+}
+
+/// An exclusive `flock` on a tool's lock file. `flock` belongs to the open file, so two opens exclude each other even in
+/// one process; the lock goes when the process does, however it ends. The file is never removed.
+struct ToolLock: Sendable {
+    private let fd: Int32
+
+    /// Polls every 50 ms, so no thread blocks; throws `VaultError(busy)` after `waiting`.
+    static func acquire(_ url: URL, waiting: Duration, busy: String) async throws -> ToolLock {
+        let fd = open(url.path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw VaultError("can't open the vault's lock file (errno \(errno))") }
+        let deadline = ContinuousClock.now + waiting
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            let error = errno
+            guard error == EWOULDBLOCK || error == EINTR, ContinuousClock.now < deadline else {
+                close(fd)
+                throw VaultError(error == EWOULDBLOCK ? busy : "can't lock the vault (errno \(error))")
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return ToolLock(fd: fd)
+    }
+
+    /// The lock now, or nil when another holder has it.
+    static func attempt(_ url: URL) -> ToolLock? {
+        let fd = open(url.path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return nil }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            close(fd)
+            return nil
+        }
+        return ToolLock(fd: fd)
+    }
+
+    func release() {
+        flock(fd, LOCK_UN)
+        close(fd)
+    }
 }
 
 /// Single-instance guard: a non-blocking exclusive `flock` on `vault/.lock`, released on deinit.

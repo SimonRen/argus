@@ -167,6 +167,8 @@ public struct Switcher: Sendable {
         let switcher = context.map(scoped) ?? self
         do {
             return try await vault.exclusive(key.tool) { await switcher.transaction(key, alongside: contexts) }
+        } catch let error as VaultError {
+            return .refused(error.reason)   // the tool's lock: nothing ran
         } catch {
             return .failed("Switch failed")
         }
