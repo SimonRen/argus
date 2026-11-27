@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS(.v15)],
     products: [
         .executable(name: "Argus", targets: ["Argus"]),
+        .executable(name: "argus-cli", targets: ["ArgusCLI"]),
     ],
     dependencies: [
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.1"),
@@ -21,6 +22,12 @@ let package = Package(
             path: "Sources/Argus",
             // Sparkle.framework ships in Contents/Frameworks of the bundle `make build` assembles.
             linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
+        ),
+        // The command-line companion; `make build` puts it in the bundle as Contents/MacOS/argus-cli.
+        .executableTarget(
+            name: "ArgusCLI",
+            dependencies: ["ArgusCore"],
+            path: "Sources/ArgusCLI"
         ),
         .testTarget(
             name: "ArgusCoreTests",

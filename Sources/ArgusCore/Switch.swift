@@ -121,6 +121,16 @@ public enum CodexProcesses {
 }
 
 public enum CodexDaemon {
+    /// Restarts the app-server daemon of the context's Codex home; nil on success, else why not. Each home runs its own
+    /// daemon; the default home also takes one from a Codex too old to record its pid.
+    public static func restart(_ context: ToolContext, env: ToolEnvironment, processes: ProcessListing = .system) async -> String? {
+        let home = env.scoped(to: context).liveCodexHome
+        guard let codex = CodexProcesses.daemonExecutable(processes.lines(), codexHome: home, orAny: context.isDefault) else {
+            return "no running app-server found"
+        }
+        return await restart(executable: codex, codexHome: home)
+    }
+
     /// Runs `<executable> app-server daemon restart` with CODEX_HOME set, stdin from /dev/null; nil on success, else the last output line.
     public static func restart(executable: URL, codexHome: URL) async -> String? {
         // `env` adds CODEX_HOME to the inherited environment.

@@ -390,6 +390,23 @@ func writeFileAtomically(_ data: Data, to target: URL, flush: Bool = true) -> Bo
     return true
 }
 
+extension Vault {
+    /// Save: reads the context's live login with `adapter` (scoped to it) and saves it into the context's list, inside the
+    /// tool's exclusive section. The app's Save and argus-cli's `save`.
+    public nonisolated func saveLive(_ adapter: any ToolAdapter, in context: ToolContext) async -> SaveResult {
+        do {
+            return try await exclusive(context.tool) {
+                let envelope = try await self.save(await adapter.readLive(), in: context)
+                return envelope.generation == 1 ? .saved(email: envelope.label) : .updated(email: envelope.label)
+            }
+        } catch let error as VaultError {
+            return .refused(error.reason)
+        } catch {
+            return .refused("couldn't save")
+        }
+    }
+}
+
 /// An exclusive `flock` on a tool's lock file. `flock` belongs to the open file, so two opens exclude each other even in
 /// one process; the lock goes when the process does, however it ends. The file is never removed.
 struct ToolLock: Sendable {

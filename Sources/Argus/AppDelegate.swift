@@ -1,5 +1,6 @@
 import AppKit
 import ArgusCore
+import notify
 import SwiftUI
 
 @main
@@ -68,14 +69,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             sleeper: TaskSleeper(), now: now, renewer: Renewer(http: http, tools: tools, now: now),
                             readingsFile: supportRoot.appending(path: "readings.json"), spacing: 3...10)
         self.poller = poller
+        // argus-cli posts this after a save or switch; the vault and live logins are read again (local stores only).
+        var cliToken: Int32 = 0
+        notify_register_dispatch(ArgusCLI.changedNotification, &cliToken, .main) { _ in
+            Task { @MainActor in
+                await poller.reloadVault()
+                await poller.rereadLive()
+            }
+        }
         let switcher = Switcher(env: env, vault: vault, processes: .system)
         let commands = AccountCommands(state: state, poller: poller, vault: vault, tools: tools, switcher: switcher) { context in
-            // Each Codex home runs its own daemon; the default home also takes one from a Codex too old to record its pid.
-            let home = env.scoped(to: context).liveCodexHome
-            guard let codex = CodexProcesses.daemonExecutable(ProcessListing.system.lines(), codexHome: home, orAny: context.isDefault) else {
-                return "no running app-server found"
-            }
-            return await CodexDaemon.restart(executable: codex, codexHome: home)
+            await CodexDaemon.restart(context, env: env)
         }
         self.commands = commands
         let preferences = MenuBarPreferences(defaults: .standard)

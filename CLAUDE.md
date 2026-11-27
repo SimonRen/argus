@@ -10,7 +10,7 @@ Argus is a macOS 15+ menubar app (Swift 6, SwiftPM, Apple silicon; one package d
 
 | Command | What it does |
 | --- | --- |
-| `make build` | app bundle in `build/Argus.app`, ad-hoc signed, version stamped from `VERSION` |
+| `make build` | app bundle in `build/Argus.app` (with `argus-cli` inside), ad-hoc signed, version stamped from `VERSION` |
 | `make dev` | build, quit the running Argus, open the fresh build (the single-instance lock would otherwise keep the old one) |
 | `make test` | `swift test` |
 | `make check` | version check + `make guard` (the sandbox rules below, as greps) + build + test: what CI runs (`.github/workflows/ci.yml`, `macos-26`) |
@@ -20,7 +20,7 @@ Run one suite or test with `swift test --filter RowModelTests` or `swift test --
 
 ## Architecture
 
-There are two targets. `ArgusCore` holds every piece of logic and the view models, and is what the tests exercise. `Argus` is the AppKit/SwiftUI shell, and `AppDelegate` is the only place the live environment is built. It creates `ToolEnvironment(home:codexHome:user:keychain: .login, security: SecurityCLI())` and wires `Vault`, `Poller`, `Switcher` and `AccountCommands` together.
+There are three targets. `ArgusCore` holds every piece of logic and the view models, and is what the tests exercise. `Argus` is the AppKit/SwiftUI shell, and `AppDelegate` is where its live environment is built. It creates `ToolEnvironment(home:codexHome:user:keychain: .login, security: SecurityCLI())` and wires `Vault`, `Poller`, `Switcher` and `AccountCommands` together. `ArgusCLI` is `argus-cli`: `Sources/ArgusCLI/main.swift` builds its live environment the same way, its commands are `ArgusCLI` in `ArgusCore/CLI.swift`, and `make build` puts it in the bundle as `Contents/MacOS/argus-cli`.
 
 Data flows one way:
 1. The tool adapters (`Tools/ClaudeTool`, `CodexTool`, `AgyTool`) read the live login into a `LiveLogin` with an `Identity`.
@@ -32,7 +32,8 @@ Data flows one way:
 Put UI logic in the view models and test it there; the views are thin. The views follow the HTML mockups in `docs/design/magpie-lite/ui/`.
 
 Key mechanisms, each spread across several files:
-- **Per-tool exclusive section** (ADR-0003): `Vault.exclusive(_:_:)` chains one task per tool. Save, Remove, Undo, a switch, a renewal and the poll-time sync-back all run inside it, so two operations on the same tool never interleave across their awaits.
+- **Per-tool exclusive section** (ADR-0003, ADR-0006): `Vault.exclusive(_:_:)` chains one task per tool and holds `flock` on `vault/<tool>.lock` around each body, so argus-cli and the app exclude each other too (30 s, then a "busy" refusal). Save, Remove, Undo, a switch, a renewal and the poll-time sync-back all run inside it, so two operations on the same tool never interleave across their awaits.
+- **argus-cli** (F-10): `list` / `save` / `switch` per profile (= context), with `Vault.saveLive` and `Switcher` as the app uses them. It reads `readings.json` but never writes it, and posts the Darwin notification `io.github.simonren.Argus.changed` after a save or switch, on which the app reloads.
 - **Keychain access goes only through `/usr/bin/security`** (`SecurityCLI` and `Keychain` in `Security.swift`), the same way the tools read their own items. `security -w` prints hex when a value has non-printable bytes, and `decoded(_:)` converts it back. Error reasons name statuses, never item contents.
 - **Vault** (ADR-0001): saved logins live at `~/Library/Application Support/Argus/vault/<tool>/<id>.json`, one owner-only file per account; a named context's list is in `vault/<tool>/<first 16 hex of sha256(path)>/` (ADR-0005). Each file stores the exact live bytes plus an identity snapshot. Writes are atomic, and the previous version is kept as `.prev`. A refresh token that another entry already holds is refused (a `VaultError` with `sharedWith` set).
 - **Switch** (`Switcher` in `Switch.swift`): the outgoing live login is saved back first. Then the target is written into every live store, the result is verified, and every store is restored on failure.
@@ -48,7 +49,7 @@ Key mechanisms, each spread across several files:
 
 ## Rules that aren't obvious from the code
 
-- `make guard` enforces the first two rules. `Sources/ArgusCore` and `Tests` never reach the owner's real environment: no home folder, environment variables, `UserDefaults.standard`, `URLSession.shared`, `NSUserName` or `applicationSupportDirectory`. Only `Sources/Argus` builds the live environment. Tests run inside `TestSandbox` (temp folders plus a disposable keychain file).
+- `make guard` enforces the first two rules. `Sources/ArgusCore` and `Tests` never reach the owner's real environment: no home folder, environment variables, `UserDefaults.standard`, `URLSession.shared`, `NSUserName` or `applicationSupportDirectory`. Only `Sources/Argus` and `Sources/ArgusCLI` build the live environment. Tests run inside `TestSandbox` (temp folders plus a disposable keychain file).
 - Tests may run the real `security` tool only through `TestGuardedSecurity` in `Tests/ArgusCoreTests/Support/`. If you give `security add-generic-password` a keychain path that doesn't exist, it writes to the **login keychain** instead. Other tests script `security` with `ScriptedSecurity`.
 - Never print credential values while debugging. Report exit codes, key names and sizes instead. To exercise a switch, use the tests or fixtures, never the owner's live logins.
 - Leave wall-clock assertions room for a loaded CI runner (current bounds are 5 s). The shared runner once took 1.28 s for a 0.2 s timeout.

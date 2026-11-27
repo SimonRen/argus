@@ -50,6 +50,30 @@ Or build from source (below) and run `make install`.
 3. To add another account, sign in to it with the tool — without signing out first — and save again.
 4. **Switch** any saved account to make it the tool's live login.
 
+## Command line
+
+`argus-cli` ships inside the app and does the same Save and Switch from a shell, whether Argus is open or not. Link it
+onto your PATH once (it then updates with the app):
+
+```sh
+ln -s /Applications/Argus.app/Contents/MacOS/argus-cli ~/.local/bin/argus-cli
+```
+
+A **profile** is what Argus shows as a tool's card: the default one, plus each `CLAUDE_CONFIG_DIR` / `CODEX_HOME`
+folder added in the manager.
+
+```sh
+argus-cli list                         # every profile: live account (*), saved accounts, last readings
+argus-cli list claude --json
+argus-cli save claude -p tes           # save the tes profile's live login into its own list
+argus-cli switch claude junkun -p tes  # switch tes to the saved junkun.ren@… login
+```
+
+Without `-p`, a shell that exports `CLAUDE_CONFIG_DIR` or `CODEX_HOME` acts on the profile with that folder (and is
+refused if Argus has none), otherwise on the default. An account is named by its email, the part before the @, or the
+start of either. Exit status: 0 done, 1 refused or failed, 2 usage or no such profile or account. The app and the CLI
+never work on one tool at the same time, and the open app picks up a CLI change at once.
+
 ## Privacy and security
 
 - Saved logins live in `~/Library/Application Support/Argus/vault/<tool>/<id>.json`: one file per account,

@@ -78,7 +78,7 @@ public struct TaskSleeper: Sleeper {
         loadReadings()
     }
 
-    private struct PollRecord: Codable {
+    struct PollRecord: Codable {
         let key: AccountKey
         var reading: AllowanceReading?
         var rateLimitedUntil: Date?
@@ -91,9 +91,7 @@ public struct TaskSleeper: Sleeper {
 
     /// What the last launch saved: readings shown stale until fetched again, backoffs and attempts still honoured.
     private func loadReadings() {
-        guard let readingsFile, let data = try? Data(contentsOf: readingsFile),
-              let saved = try? JSONDecoder().decode([PollRecord].self, from: data) else { return }
-        for r in saved {
+        for r in Self.records(readingsFile) {
             if let reading = r.reading { state.update(r.key) { $0.reading = reading; $0.stale = true } }
             if let until = r.rateLimitedUntil, until > now() { state.rateLimitedUntil[r.key] = until }
             strikes[r.key] = r.strikes
@@ -104,6 +102,12 @@ public struct TaskSleeper: Sleeper {
                 state.update(r.key) { $0.flag = .needsSignIn; $0.stale = true }
             }
         }
+    }
+
+    /// `readings.json`'s records; none when it is absent or unreadable. argus-cli shows their readings.
+    static func records(_ file: URL?) -> [PollRecord] {
+        guard let file, let data = try? Data(contentsOf: file) else { return [] }
+        return (try? JSONDecoder().decode([PollRecord].self, from: data)) ?? []
     }
 
     // ponytail: rewrites every record per fetch and keeps removed accounts' records; fine for a handful of accounts.

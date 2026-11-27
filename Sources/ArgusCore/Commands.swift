@@ -98,22 +98,10 @@ public enum PendingAction: Sendable, Equatable {
 
     /// Reads the context's live login and saves it into the context's list, inside the tool's exclusive section.
     public func save(_ context: ToolContext) async -> SaveResult {
-        let tool = context.tool
-        guard let adapter = tools[tool]?.scoped(to: context) else { return .refused("not signed in") }
+        guard let adapter = tools[context.tool]?.scoped(to: context) else { return .refused("not signed in") }
         begin(.saving, in: context)
         defer { pending[context] = nil }
-        let vault = vault
-        let result: SaveResult
-        do {
-            result = try await vault.exclusive(tool) {
-                let envelope = try await vault.save(await adapter.readLive(), in: context)
-                return envelope.generation == 1 ? .saved(email: envelope.label) : .updated(email: envelope.label)
-            }
-        } catch let error as VaultError {
-            result = .refused(error.reason)
-        } catch {
-            result = .refused("couldn't save")
-        }
+        let result = await vault.saveLive(adapter, in: context)
         await poller.reloadVault()
         if case .refused = result { show(result.message, problem: true) } else { show(result.message) }
         return result

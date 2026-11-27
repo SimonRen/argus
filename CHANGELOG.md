@@ -6,6 +6,10 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+### Added
+
+- `argus-cli`, a command-line companion inside Argus.app. `argus-cli list` shows each profile's accounts and their last readings, `argus-cli save <tool> [-p <profile>]` saves a profile's live login, and `argus-cli switch <tool> <account> [-p <profile>]` switches it, whether Argus is open or not. Link it onto your PATH with `ln -s /Applications/Argus.app/Contents/MacOS/argus-cli ~/.local/bin/argus-cli` (or `~/Applications/…`).
+
 ## [0.8.0] - 2026-11-17
 
 ### Changed

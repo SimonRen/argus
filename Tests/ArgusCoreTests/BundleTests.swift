@@ -53,7 +53,7 @@ fileprivate func tail(_ text: String, lines: Int = 40) -> String {
 @Suite(.serialized)
 struct BundleTests {
     @Test(.timeLimit(.minutes(15)))
-    func `REQ/F05-AC-5.c6 make build produces a signed menubar-only app bundle`() async throws {
+    func `REQ/F05-AC-5.c6 REQ/F10-AC-10.c8 make build produces a signed menubar-only app bundle with argus-cli inside`() async throws {
         let fm = FileManager.default
         let root = packageRoot()
         let out = fm.temporaryDirectory.appendingPathComponent("argus-bundle-\(UUID().uuidString)", isDirectory: true)
@@ -83,6 +83,16 @@ struct BundleTests {
         let executableExists = fm.fileExists(atPath: executable.path, isDirectory: &isDirectory)
         #expect(executableExists && !isDirectory.boolValue && fm.isExecutableFile(atPath: executable.path),
                 "Contents/MacOS/Argus is not an executable file")
+
+        // argus-cli beside it, signed with the bundle, its version the bundle's.
+        let cli = contents.appendingPathComponent("MacOS/argus-cli")
+        #expect(fm.isExecutableFile(atPath: cli.path), "Contents/MacOS/argus-cli is not an executable file")
+        let cliVerify = try await run("/usr/bin/codesign", ["--verify", "--strict", cli.path], in: root, logDir: logs)
+        #expect(cliVerify.status == 0, "codesign --verify argus-cli exited \(cliVerify.status):\n\(tail(cliVerify.output))")
+        let cliVersion = try await run(cli.path, ["--version"], in: root, logDir: logs)
+        let stamped = try String(contentsOf: root.appendingPathComponent("VERSION"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(cliVersion.status == 0 && cliVersion.output.trimmingCharacters(in: .whitespacesAndNewlines) == stamped,
+                "argus-cli --version printed \(cliVersion.output), not \(stamped)")
 
         // The icon.
         let icon = contents.appendingPathComponent("Resources/AppIcon.icns")

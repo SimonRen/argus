@@ -64,7 +64,10 @@ make build OUT="$OUT" SIGN="$SIGN_ID" CODESIGN_FLAGS="--options runtime --timest
 
 # 2. Verify the slice and the signature before spending a notarization round-trip.
 echo "→ Verifying…"
-[[ "$(lipo -archs "$APP/Contents/MacOS/Argus")" == "arm64" ]] || fail "the binary is not arm64 only: $(lipo -archs "$APP/Contents/MacOS/Argus")"
+for BINARY in Argus argus-cli; do
+  [[ "$(lipo -archs "$APP/Contents/MacOS/$BINARY")" == "arm64" ]] || fail "$BINARY is not arm64 only: $(lipo -archs "$APP/Contents/MacOS/$BINARY")"
+  codesign -dv "$APP/Contents/MacOS/$BINARY" 2>&1 | grep "flags=.*runtime" >/dev/null || fail "the hardened runtime is not on for $BINARY."
+done
 codesign --verify --deep --strict --verbose=2 "$APP"
 codesign -dv --verbose=2 "$APP" 2>&1 | grep -E "^(Authority|TeamIdentifier|Identifier|Runtime Version)=|flags=" || true
 codesign -dv "$APP" 2>&1 | grep "flags=.*runtime" >/dev/null || fail "the hardened runtime is not on."

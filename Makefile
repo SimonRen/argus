@@ -1,6 +1,6 @@
 # Argus — a macOS menubar app for Claude Code, Codex and Antigravity CLI logins and allowances.
 #
-#   make build                   app bundle in build/, ad-hoc signed (the dev build)
+#   make build                   app bundle in build/ (argus-cli inside it), ad-hoc signed (the dev build)
 #   make dev                     build, quit a running Argus, open the fresh one
 #   make test                    swift test
 #   make check                   version check + sandbox guards + build + test: the gate CI runs
@@ -36,9 +36,13 @@ BIN = $$(swift build -c release $(SWIFT_FLAGS) $(SDK_FLAGS) --scratch-path "$(SC
 
 build:
 	swift build -c release $(SWIFT_FLAGS) $(SDK_FLAGS) --scratch-path "$(SCRATCH)" --product Argus
+	swift build -c release $(SWIFT_FLAGS) $(SDK_FLAGS) --scratch-path "$(SCRATCH)" --product argus-cli
 	rm -rf "$(APP)"
 	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
 	cp "$(BIN)/Argus" "$(APP)/Contents/MacOS/Argus"
+	# The command-line companion ships in the bundle, so Sparkle updates it with the app. Not "argus": APFS is
+	# case-insensitive, and that would be the app's own executable.
+	cp "$(BIN)/argus-cli" "$(APP)/Contents/MacOS/argus-cli"
 	cp Resources/AppIcon.icns "$(APP)/Contents/Resources/AppIcon.icns"
 	cp Resources/ToolIcons/* "$(APP)/Contents/Resources/"
 	cp "$(PLIST)" "$(APP)/Contents/Info.plist"
@@ -52,6 +56,7 @@ build:
 	codesign --force --sign "$(SIGN)" $(CODESIGN_FLAGS) "$(SPARKLE)/Versions/B/Autoupdate"
 	codesign --force --sign "$(SIGN)" $(CODESIGN_FLAGS) "$(SPARKLE)/Versions/B/Updater.app"
 	codesign --force --sign "$(SIGN)" $(CODESIGN_FLAGS) "$(SPARKLE)"
+	codesign --force --sign "$(SIGN)" $(CODESIGN_FLAGS) "$(APP)/Contents/MacOS/argus-cli"
 	codesign --force --sign "$(SIGN)" $(CODESIGN_FLAGS) "$(APP)"
 	codesign --verify --deep --strict "$(APP)"
 
