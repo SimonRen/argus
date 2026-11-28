@@ -51,6 +51,7 @@ import SwiftUI
 struct ManagerView: View {
     let state: AppState
     let commands: AccountCommands
+    let autoSwitcher: AutoSwitcher
     let preferences: MenuBarPreferences
     let openSettings: () -> Void
 
@@ -210,6 +211,11 @@ struct ManagerView: View {
                 if let warning {
                     Text(warning).font(.system(size: 12)).foregroundStyle(t.warnText).lineLimit(3).fixedSize(horizontal: false, vertical: true)
                 }
+                if let status = state.autoStatus[selected] {
+                    let problem = if case .switched = status { false } else { true }
+                    Text(status.text(now: .now)).font(.system(size: 12)).foregroundStyle(problem ? t.warnText : t.sub)
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: 12)
             if !selected.isDefault { contextMenu(t) }
@@ -273,7 +279,8 @@ struct ManagerView: View {
             .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(t.ter)
             .padding(.horizontal, Columns.inset).frame(height: 36).frame(maxWidth: .infinity, alignment: .leading).background(t.thead)
             ForEach(card.rows) { row in
-                ManagerRowView(row: row, cells: row.cells(card.columns), context: selected, theme: t, columns: columns, commands: commands)
+                ManagerRowView(row: row, cells: row.cells(card.columns), context: selected, theme: t, columns: columns, commands: commands,
+                               autoSwitcher: autoSwitcher, autoSkipped: state.autoSwitch.isSkipped(row.id.id, in: selected))
             }
             Text(ManagerText.emptyHint(selected.tool)).font(.system(size: 12.5)).foregroundStyle(t.ter)
                 .padding(.horizontal, Columns.inset).frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
@@ -408,6 +415,9 @@ private struct ManagerRowView: View {
     let theme: Theme
     let columns: Columns
     let commands: AccountCommands
+    let autoSwitcher: AutoSwitcher
+    /// Left out of auto-switch's targets in this profile.
+    let autoSkipped: Bool
     /// Remove takes two clicks: the menu's Remove arms it for a few seconds, the red Remove deletes.
     @State private var armed = false
 
@@ -421,6 +431,7 @@ private struct ManagerRowView: View {
                 HStack(spacing: 6) {
                     if let plan = row.plan, !plan.isEmpty { Chip(text: plan, theme: t) }
                     if !row.isSaved { Chip(text: "Not saved", theme: t) }
+                    if autoSkipped { Chip(text: "Skipped by auto-switch", theme: t) }
                     let problem = PopoverText.problem(tool: tool, error: row.error, retryAt: row.retryAt, now: .now, timeZone: .current)
                     ForEach(Array(row.badges.enumerated()), id: \.offset) { item in
                         if case .stale(let age) = item.element {
@@ -491,6 +502,9 @@ private struct ManagerRowView: View {
         } else {
             Menu {
                 Button("Refresh") { Task { await commands.refresh(row.id) } }.disabled(!row.refreshEnabled)
+                if row.isSaved {
+                    Toggle("Skip when auto-switching", isOn: Binding(get: { autoSkipped }, set: { autoSwitcher.setSkipped(row.id.id, in: context, $0) }))
+                }
                 Button("Remove Saved Login…") { armed = true }.disabled(!row.removeEnabled)
             } label: {
                 Image(systemName: "ellipsis")

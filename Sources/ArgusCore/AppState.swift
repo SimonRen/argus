@@ -117,6 +117,10 @@ extension ToolSnapshot {
     public internal(set) var fetching: Set<AccountKey> = []
     /// When the last live-account fetch completed.
     public internal(set) var lastLiveFetch: Date?
+    /// The owner's auto-switch settings (defaults keys "autoSwitch.*"); `AutoSwitcher` changes them.
+    public internal(set) var autoSwitch: AutoSwitchSettings
+    /// Per profile: what auto-switch last did or found there.
+    public internal(set) var autoStatus: [ToolContext: AutoSwitchStatus] = [:]
 
     /// When the live accounts' allowance shown was read: the newest of their readings (kept across launches) and the
     /// last live fetch; nil when there is none.
@@ -133,6 +137,7 @@ extension ToolSnapshot {
         self.now = now
         let stored = defaults.integer(forKey: Self.intervalKey)
         intervalMinutes = Self.intervals.contains(stored) ? stored : 5
+        autoSwitch = AutoSwitchSettings(defaults: defaults)
         for tool in Tool.allCases where tool.supportsContexts { addedContexts[tool] = storedContexts(tool) }
     }
 

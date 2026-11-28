@@ -108,10 +108,11 @@ public enum PendingAction: Sendable, Equatable {
     }
 
     /// Switches `context` to the account. The notice shows as soon as the switch settles; the live refresh, which a
-    /// running batch can hold up, comes after.
-    public func switchTo(_ key: AccountKey, in context: ToolContext) async -> SwitchOutcome {
+    /// running batch can hold up, comes after. `automatic`: auto-switch's, refused unless `expectingLive` is still live;
+    /// its notice says so, and a Codex app-server restart follows the setting and doesn't hold it up.
+    public func switchTo(_ key: AccountKey, in context: ToolContext, automatic: Bool = false, expectingLive: String? = nil) async -> SwitchOutcome {
         begin(.switching(key), in: context)
-        let outcome = await switcher.switchTo(key, in: context, alongside: state.contexts(key.tool))
+        let outcome = await switcher.switchTo(key, in: context, alongside: state.contexts(key.tool), expectingLive: expectingLive)
         await poller.reloadVault()
         // Only this tool's stores changed; rereading another could wait behind that tool's own queued work.
         await poller.rereadLive([key.tool])
@@ -120,14 +121,26 @@ public enum PendingAction: Sendable, Equatable {
         case .refused, .failed: false
         }
         settle(key, in: context, ok: ok)
-        guard case .switched(let text, let daemonRunning) = outcome else {
-            if case .refused(let text) = outcome { show(text, problem: true) }
-            if case .failed(let text) = outcome { show(text, problem: true) }
+        guard case .switched(let switched, let daemonRunning) = outcome else {
+            if case .refused(let text) = outcome { show((automatic ? "Auto-switch: " : "") + text, problem: true) }
+            if case .failed(let text) = outcome { show((automatic ? "Auto-switch: " : "") + text, problem: true) }
             return outcome
         }
+        let text = automatic ? "Auto-switched at \(state.autoSwitch.threshold)% used. " + switched : switched
         let refresh = Task { await poller.refreshLive() }
         if key.tool == .codex { restartContext = context }
-        if daemonRunning, restartDaemon != nil { await restartCodexDaemon(after: text) } else { show(text) }
+        if daemonRunning, restartDaemon != nil {
+            if !automatic {
+                await restartCodexDaemon(after: text)
+            } else if state.autoSwitch.restartCodex {
+                // Codex drains running turns first (up to minutes): auto-switch doesn't wait for it.
+                Task { await restartCodexDaemon(after: text) }
+            } else {
+                show(text + " The Codex app-server still uses the previous account until it restarts.", offersRestart: true)
+            }
+        } else {
+            show(text)
+        }
         await refresh.value
         return outcome
     }

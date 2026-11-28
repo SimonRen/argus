@@ -8,6 +8,8 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
 
 ### Added
 
+- Auto-switch. Turn it on per tool in Settings, and when a profile's live account reaches 98 % (or 95 / 90 %) of its 5-hour or 7-day limit, Argus switches that profile to its saved account with the most room left, and tells you with a notification. Per-model weekly limits can count too; an account can be skipped from its ••• menu; Codex's app-server restarts afterwards unless you turn that off.
+
 - `argus-cli`, a command-line companion inside Argus.app. `argus-cli list` shows each profile's accounts and their last readings, `argus-cli save <tool> [-p <profile>]` saves a profile's live login, and `argus-cli switch <tool> <account> [-p <profile>]` switches it, whether Argus is open or not. `argus-cli remove` deletes a saved account, and `argus-cli profile add` / `profile remove` manage profiles. Settings → Command-line tool → Install links it into `~/.local/bin`.
 
 ### Changed

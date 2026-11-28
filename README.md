@@ -26,6 +26,10 @@ Named after Argus Panoptes, the hundred-eyed watchman of Greek myth.
   - Codex: `auth.json`; a running Codex app-server is restarted so attached sessions move over.
   - Antigravity CLI: its Keychain item and token file, from its next session.
   The outgoing login is saved back first, and a failed switch puts every live store back.
+- **Auto-switch** — per tool, off until you turn it on in Settings: when a profile's live account reaches 98 % (or 95 /
+  90 %) of its 5-hour or 7-day limit, Argus switches that profile to its saved account with the most room left (at
+  least 10 points under the threshold), then holds for 5 minutes. Per-model weekly limits can count too, an account
+  can be skipped, and a notification says what happened. It runs while Argus is open.
 - **Updates** — checks the latest GitHub release once a day and asks before installing (Sparkle); Check for Updates…
   is in the manager's toolbar.
 - **Background allowance polling** — saved accounts' tokens are renewed by the app; requests go one at a time per

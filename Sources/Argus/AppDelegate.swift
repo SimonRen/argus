@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var poller: Poller?
     private var statusItem: StatusItemController?
     private var commands: AccountCommands?
+    private var autoSwitcher: AutoSwitcher?
     private var manager: ManagerWindowController?
     private var settings: SettingsWindowController?
 
@@ -86,16 +87,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await CodexDaemon.restart(context, env: env)
         }
         self.commands = commands
+        let autoSwitcher = AutoSwitcher(state: state, poller: poller, commands: commands, now: now, notify: SystemNotifications.post)
+        self.autoSwitcher = autoSwitcher
         let preferences = MenuBarPreferences(defaults: .standard)
         let loginItem = LoginItemController(service: SMAppServiceLoginItem())
         let updater = Updater()
         let commandLineTool = CommandLineTool(link: home.appending(path: ".local/bin/argus-cli"),
                                               target: Bundle.main.bundleURL.appending(path: "Contents/MacOS/argus-cli"), home: home)
         settings = SettingsWindowController(makeView: {
-            AnyView(SettingsView(state: state, commands: commands, loginItem: loginItem, commandLineTool: commandLineTool, updater: updater))
+            AnyView(SettingsView(state: state, commands: commands, autoSwitcher: autoSwitcher, loginItem: loginItem, commandLineTool: commandLineTool, updater: updater))
         })
         manager = ManagerWindowController(makeView: { [weak self] in
-            AnyView(ManagerView(state: state, commands: commands, preferences: preferences) { self?.showSettings(nil) })
+            AnyView(ManagerView(state: state, commands: commands, autoSwitcher: autoSwitcher, preferences: preferences) { self?.showSettings(nil) })
         }, onClose: { commands.closeUndo() })
         let statusItem = StatusItemController(state: state, preferences: preferences)
         let screen = PopoverScreen()

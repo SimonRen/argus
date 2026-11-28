@@ -57,6 +57,8 @@ public struct TaskSleeper: Sleeper {
     private var lastAttempt: [AccountKey: Date] = [:]
     /// sha256 of the payload an account had when it was flagged; new bytes clear the flag.
     private var flaggedPayload: [AccountKey: String] = [:]
+    /// Called after each reading arrives (auto-switch); it must not wait on the fetch that delivered it.
+    public var onReading: ((AccountKey) -> Void)?
     /// Per Claude context id: the previous interval batch's live read (Keychain bytes, `oauthAccount` bytes).
     private var claudeBaseline: [String: (bytes: Data, account: Data?)] = [:]
 
@@ -384,6 +386,22 @@ public struct TaskSleeper: Sleeper {
         apply(result, to: key)
     }
 
+    /// Readies `list`'s own saved copy of `key` for an automatic switch: renewed when its token is due (flagged when the
+    /// vendor refuses it), then read through it unless its minimum gap or a backoff holds. -> false when that copy can't
+    /// be used now. Unlike a refresh, never reads through another profile's copy.
+    public func freshen(_ key: AccountKey, in list: ToolContext) async -> Bool {
+        guard case .valid(var envelope)? = await vault.entry(list, id: key.id), envelope.identity.isComplete else { return false }
+        if let renewer {
+            var tokens = envelope.payloadBytes.flatMap { tokenSet(key.tool, bytes: $0) }
+            if tokens?.accessToken == nil || (tokens?.accessTokenExpiry ?? .distantFuture) < now().addingTimeInterval(300) {
+                guard await renew(key, list, .nearExpiry(accessToken: tokens?.accessToken ?? ""), renewer, &envelope, &tokens) else { return false }
+            }
+        }
+        let copy = envelope
+        await fetchOnce(key) { await self.fetchSaved(key, copy, in: list) }
+        return state.status[key]?.flag ?? .ok == .ok
+    }
+
     /// Renews `key`'s copy in `list` and reloads it. -> whether to go on and fetch.
     private func renew(_ key: AccountKey, _ list: ToolContext, _ trigger: RenewalTrigger, _ renewer: Renewer,
                        _ envelope: inout VaultEnvelope, _ tokens: inout TokenSet?) async -> Bool {
@@ -482,6 +500,7 @@ public struct TaskSleeper: Sleeper {
     func apply(_ result: FetchResult, to key: AccountKey) {
         switch result {
         case .reading(let reading):
+            defer { onReading?(key) }
             strikes[key] = nil
             state.rateLimitedUntil[key] = nil
             state.update(key) {

@@ -30,10 +30,11 @@ import SwiftUI
     }
 }
 
-/// Polling, launch at login, the command-line tool and updates (ui/manager-redesign/Settings.dc.html).
+/// Polling, launch at login, auto-switch, the command-line tool and updates (ui/manager-redesign/Settings.dc.html).
 struct SettingsView: View {
     let state: AppState
     let commands: AccountCommands
+    let autoSwitcher: AutoSwitcher
     let loginItem: LoginItemController
     let commandLineTool: CommandLineTool
     let updater: Updater
@@ -64,6 +65,7 @@ struct SettingsView: View {
                         .toggleStyle(.switch).labelsHidden().controlSize(.small).tint(t.action).disabled(loginItem.isChanging)
                 }
             }
+            autoSwitchCard(t)
             card(t) {
                 row(height: 56) {
                     VStack(alignment: .leading, spacing: 3) {
@@ -97,6 +99,61 @@ struct SettingsView: View {
         .foregroundStyle(t.text)
         .background(t.win)
         .onAppear { commandLineTool.refresh() }
+    }
+
+    /// Per-tool switches, the threshold, model windows and the Codex restart (F-11).
+    private func autoSwitchCard(_ t: Theme) -> some View {
+        let settings = state.autoSwitch
+        return card(t) {
+            row(height: 56) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Auto-switch").font(.system(size: 13, weight: .medium))
+                    Text("When a profile's live account reaches the threshold on its 5-hour or 7-day limit, Argus switches it to the saved account with the most room left. Runs while Argus is open.")
+                        .font(.system(size: 11.5)).foregroundStyle(t.ter).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            ForEach(Tool.allCases, id: \.self) { tool in
+                t.hair.frame(height: 1)
+                row(height: 44) {
+                    Text(tool.displayName).font(.system(size: 13))
+                    Spacer()
+                    Toggle("Auto-switch \(tool.displayName)", isOn: Binding(get: { settings.tools.contains(tool) }, set: { on in
+                        if on { SystemNotifications.ask() }
+                        autoSwitcher.setEnabled(tool, on)
+                    }))
+                    .toggleStyle(.switch).labelsHidden().controlSize(.small).tint(t.action)
+                }
+            }
+            t.hair.frame(height: 1)
+            row(height: 48) {
+                Text("Switch at").font(.system(size: 13, weight: .medium))
+                Spacer()
+                Picker("Switch at", selection: Binding(get: { settings.threshold }, set: { autoSwitcher.setThreshold($0) })) {
+                    ForEach(AutoSwitchSettings.thresholds, id: \.self) { Text("\($0)%").tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize().help("Used share of the 5-hour or 7-day limit that triggers a switch")
+            }
+            t.hair.frame(height: 1)
+            row(height: 56) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Also per-model weekly limits").font(.system(size: 13, weight: .medium))
+                    Text("Count limits like Claude's Fable 7d and Antigravity's other model groups too.").font(.system(size: 11.5)).foregroundStyle(t.ter)
+                }
+                Spacer()
+                Toggle("Also per-model weekly limits", isOn: Binding(get: { settings.modelWindows }, set: { autoSwitcher.setModelWindows($0) }))
+                    .toggleStyle(.switch).labelsHidden().controlSize(.small).tint(t.action)
+            }
+            t.hair.frame(height: 1)
+            row(height: 56) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Restart the Codex app-server").font(.system(size: 13, weight: .medium))
+                    Text("After an automatic Codex switch, so open sessions move over; running replies finish first.").font(.system(size: 11.5)).foregroundStyle(t.ter)
+                }
+                Spacer()
+                Toggle("Restart the Codex app-server", isOn: Binding(get: { settings.restartCodex }, set: { autoSwitcher.setRestartCodex($0) }))
+                    .toggleStyle(.switch).labelsHidden().controlSize(.small).tint(t.action)
+            }
+        }
     }
 
     private func card(_ t: Theme, @ViewBuilder content: () -> some View) -> some View {

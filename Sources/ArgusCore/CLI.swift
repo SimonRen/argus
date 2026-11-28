@@ -386,14 +386,15 @@ public struct ArgusCLI {
             let card = ToolCard.build(snapshot, expanded: true, dismissedUnsavedKey: nil, now: date)
             return (context, snapshot, card)
         }
+        let auto = state.autoSwitch
         if json {
-            out(Self.json(profiles.map { ProfileJSON($0.0, $0.1, $0.2) }))
+            out(Self.json(profiles.map { ProfileJSON($0.0, $0.1, $0.2, auto: auto) }))
         } else {
-            out(profiles.map { Self.text($0.0, $0.2, now: date) }.joined(separator: "\n\n"))
+            out(profiles.map { Self.text($0.0, $0.2, now: date, auto: auto) }.joined(separator: "\n\n"))
         }
     }
 
-    static func text(_ context: ToolContext, _ card: ToolCard, now: Date) -> String {
+    static func text(_ context: ToolContext, _ card: ToolCard, now: Date, auto: AutoSwitchSettings = AutoSwitchSettings()) -> String {
         var lines = ["\(context.tool.displayName) · \(context.name)" + (context.assignment.map { "  (\($0))" } ?? "")]
         if let status = card.liveStatusText { lines.append("  \(status)") }
         guard !card.rows.isEmpty else {
@@ -402,7 +403,7 @@ public struct ArgusCLI {
         }
         var table = [["", "ACCOUNT", "PLAN"] + card.columns.map { $0.uppercased() } + ["UPDATED"]]
         for row in card.rows {
-            let account = row.email + (row.isSaved ? "" : " (not saved)")
+            let account = row.email + (row.isSaved ? "" : " (not saved)") + (auto.isSkipped(row.id.id, in: context) ? " (auto-switch skips)" : "")
             let cells: [String]
             if case .blocked(let why)? = row.banner {
                 cells = [why] + Array(repeating: "", count: card.columns.count - 1)
@@ -428,16 +429,19 @@ public struct ArgusCLI {
         let path: String?
         let live: String?
         let status: String?
+        /// Auto-switch watches this profile's tool.
+        let autoSwitch: Bool
         let accounts: [AccountJSON]
 
-        init(_ context: ToolContext, _ snapshot: ToolSnapshot, _ card: ToolCard) {
+        init(_ context: ToolContext, _ snapshot: ToolSnapshot, _ card: ToolCard, auto: AutoSwitchSettings) {
+            autoSwitch = auto.tools.contains(context.tool)
             tool = context.tool.rawValue
             profile = context.name
             path = context.path
             live = card.liveRow?.email
             status = card.liveStatusText
             accounts = card.rows.map { row in
-                AccountJSON(row: row, account: snapshot.accounts.first { $0.key == row.id })
+                AccountJSON(row: row, account: snapshot.accounts.first { $0.key == row.id }, autoSkipped: auto.isSkipped(row.id.id, in: context))
             }
         }
     }
@@ -451,8 +455,10 @@ public struct ArgusCLI {
         let problem: String?
         let windows: [WindowJSON]
         let updatedAt: Date?
+        let autoSkipped: Bool
 
-        init(row: AccountRow, account: AccountSnapshot?) {
+        init(row: AccountRow, account: AccountSnapshot?, autoSkipped: Bool) {
+            self.autoSkipped = autoSkipped
             id = row.id.id
             email = row.email
             plan = row.plan

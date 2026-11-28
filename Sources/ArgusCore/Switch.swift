@@ -173,10 +173,13 @@ public struct Switcher: Sendable {
 
     /// Switches `context` (nil: the default) to the account saved in its list; refused while the saved login is the very
     /// one another context of `alongside` runs on (a copied folder), since the two would spend each other's refresh token.
-    public func switchTo(_ key: AccountKey, in context: ToolContext? = nil, alongside contexts: [ToolContext] = []) async -> SwitchOutcome {
+    /// `expectingLive`: the account an automatic switch decided on leaving; a different live login (a manual or argus-cli
+    /// switch in between) refuses it, nothing written.
+    public func switchTo(_ key: AccountKey, in context: ToolContext? = nil, alongside contexts: [ToolContext] = [],
+                         expectingLive: String? = nil) async -> SwitchOutcome {
         let switcher = context.map(scoped) ?? self
         do {
-            return try await vault.exclusive(key.tool) { await switcher.transaction(key, alongside: contexts) }
+            return try await vault.exclusive(key.tool) { await switcher.transaction(key, alongside: contexts, expectingLive: expectingLive) }
         } catch let error as VaultError {
             return .refused(error.reason)   // the tool's lock: nothing ran
         } catch {
@@ -214,7 +217,7 @@ public struct Switcher: Sendable {
         }
     }
 
-    private func transaction(_ key: AccountKey, alongside contexts: [ToolContext]) async -> SwitchOutcome {
+    private func transaction(_ key: AccountKey, alongside contexts: [ToolContext], expectingLive: String? = nil) async -> SwitchOutcome {
         let target: VaultEnvelope
         switch await vault.entry(list(key.tool), id: key.id) {
         case nil: return .refused("That saved account is gone.")
@@ -249,7 +252,7 @@ public struct Switcher: Sendable {
         if key.tool == .claude, await !settleClaude() {
             return .refused("An earlier Claude Code switch couldn't be finished yet — try again in a moment. Nothing was written.")
         }
-        return await swap(to: target, payload: payload)
+        return await swap(to: target, payload: payload, expectingLive: expectingLive)
     }
 
     /// Finishes a Claude switch cut short by the app quitting or a failed rollback, in the default context and each of
@@ -321,10 +324,15 @@ public struct Switcher: Sendable {
     /// The tool's name, with the context's when it isn't the default: "Claude Code (Work)".
     private func named(_ tool: Tool) -> String { tool.displayName + (context.flatMap { $0.isDefault ? nil : " (\($0.name))" } ?? "") }
 
-    private func swap(to target: VaultEnvelope, payload: Data) async -> SwitchOutcome {
+    private func swap(to target: VaultEnvelope, payload: Data, expectingLive: String? = nil) async -> SwitchOutcome {
         let tool = target.tool
         let name = named(tool)
         let live = await adapter(tool).readLive()
+        if let expectingLive {
+            guard case .signedIn(let login) = live, login.identity.fileID == expectingLive else {
+                return .refused("\(name)'s live login changed since the automatic switch was decided. Nothing was written.")
+            }
+        }
         switch live {
         case .unknown:
             return .refused("\(name)'s login can't be read right now, so switching \(name) is paused. Nothing was written — retry in a moment.")
