@@ -16,6 +16,8 @@ struct PopoverView: View {
     let screen: PopoverScreen
     let preferences: MenuBarPreferences
     let openManager: () -> Void
+    /// Settings: interval, auto-switch, launch at login, the command-line tool, updates.
+    let openSettings: () -> Void
 
     /// Contexts whose other accounts are listed; kept until the app quits.
     @State private var expanded: Set<ToolContext> = []
@@ -81,6 +83,7 @@ struct PopoverView: View {
                         .frame(width: 30, height: 30).background(t.btn, in: RoundedRectangle(cornerRadius: 9))
                 }
                 .buttonStyle(HoverStyle(filled: AnyShape(RoundedRectangle(cornerRadius: 9)))).help("Refresh live accounts").accessibilityLabel("Refresh live accounts")
+                SquareButton(symbol: "gearshape", help: "Settings: auto-switch, refresh interval and more", theme: t, action: openSettings)
                 SquareButton(symbol: "macwindow", help: "Open manager window", theme: t, action: openManager)
             }
         }

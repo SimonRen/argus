@@ -14,6 +14,7 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
 
 ### Changed
 
+- The popover's header has a Settings button (gear), so auto-switch and the other settings are a click away.
 - Adding or removing a context in the manager re-reads the stored list first, so it never undoes a profile argus-cli just added or removed; the manager and popover pick up argus-cli's changes at once.
 - Undo after Remove keeps the removed login and its banner when argus-cli is busy with that tool, so it can be tried again.
 

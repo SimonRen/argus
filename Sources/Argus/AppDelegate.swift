@@ -102,7 +102,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }, onClose: { commands.closeUndo() })
         let statusItem = StatusItemController(state: state, preferences: preferences)
         let screen = PopoverScreen()
-        let view = PopoverView(state: state, commands: commands, screen: screen, preferences: preferences, openManager: { [weak self] in self?.openManager() })
+        let view = PopoverView(state: state, commands: commands, screen: screen, preferences: preferences, openManager: { [weak self] in self?.openManager() },
+                               openSettings: { [weak self] in self?.openSettingsFromPopover() })
         let content = NSHostingController(rootView: view)
         content.sizingOptions = [.preferredContentSize]
         statusItem.attach(popover: content, screen: screen) { [weak self] in self?.openManager() }
@@ -130,6 +131,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func showSettings(_ sender: Any?) {
+        settings?.show()
+    }
+
+    private func openSettingsFromPopover() {
+        statusItem?.closePopover()
         settings?.show()
     }
 
