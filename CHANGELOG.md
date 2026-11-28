@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-28
+
 ### Added
 
 - Auto-switch. Turn it on per tool in Settings, and when a profile's live account reaches 98 % (or 95 / 90 %) of its 5-hour or 7-day limit, Argus switches that profile to its saved account with the most room left, and tells you with a notification. Per-model weekly limits can count too; an account can be skipped from its ••• menu; Codex's app-server restarts afterwards unless you turn that off.
