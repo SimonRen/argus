@@ -52,8 +52,9 @@ Or build from source (below) and run `make install`.
 
 ## Command line
 
-`argus-cli` ships inside the app and does the same Save and Switch from a shell, whether Argus is open or not. Link it
-onto your PATH once (it then updates with the app):
+`argus-cli` ships inside the app and does the same Save, Switch and Remove from a shell, whether Argus is open or not.
+Put it on your PATH once with **Settings → Command-line tool → Install**, which links `~/.local/bin/argus-cli` to the
+app (so it updates with it), or by hand:
 
 ```sh
 ln -s /Applications/Argus.app/Contents/MacOS/argus-cli ~/.local/bin/argus-cli
@@ -67,11 +68,14 @@ argus-cli list                         # every profile: live account (*), saved 
 argus-cli list claude --json
 argus-cli save claude -p tes           # save the tes profile's live login into its own list
 argus-cli switch claude junkun -p tes  # switch tes to the saved junkun.ren@… login
+argus-cli remove claude hanlin -p tes  # delete a saved login (asks first; --yes in scripts)
+argus-cli profile add claude ~/.claude-lab --name lab
+argus-cli profile remove claude lab    # its folder and saved logins stay on disk
 ```
 
 Without `-p`, a shell that exports `CLAUDE_CONFIG_DIR` or `CODEX_HOME` acts on the profile with that folder (and is
 refused if Argus has none), otherwise on the default. An account is named by its email, the part before the @, or the
-start of either. Exit status: 0 done, 1 refused or failed, 2 usage or no such profile or account. The app and the CLI
+start of either. Exit status: 0 done, 1 refused or failed, 2 usage or no such profile or account, 75 busy (Argus is working on that tool; try again). The app and the CLI
 never work on one tool at the same time, and the open app picks up a CLI change at once.
 
 ## Privacy and security

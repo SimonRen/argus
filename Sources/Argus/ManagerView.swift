@@ -88,6 +88,10 @@ struct ManagerView: View {
                 .environment(\.colorScheme, scheme)
             }
         }
+        // A context argus-cli removed leaves the page for its tool's default.
+        .onChange(of: state.addedContexts[selected.tool] ?? []) {
+            if !state.contexts(selected.tool).contains(selected) { selected = .default(selected.tool) }
+        }
         .onChange(of: selected) {
             commands.closeUndo()
             toast = [:]

@@ -71,10 +71,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             sleeper: TaskSleeper(), now: now, renewer: Renewer(http: http, tools: tools, now: now),
                             readingsFile: supportRoot.appending(path: "readings.json"), spacing: 3...10)
         self.poller = poller
-        // argus-cli posts this after a save or switch; the vault and live logins are read again (local stores only).
+        // argus-cli posts this after it changes a profile, a saved account or a live login; the profiles, the vault and
+        // the live logins are read again (local stores only).
         var cliToken: Int32 = 0
         notify_register_dispatch(ArgusCLI.changedNotification, &cliToken, .main) { _ in
             Task { @MainActor in
+                state.reloadContexts()
                 await poller.reloadVault()
                 await poller.rereadLive()
             }
@@ -87,8 +89,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let preferences = MenuBarPreferences(defaults: .standard)
         let loginItem = LoginItemController(service: SMAppServiceLoginItem())
         let updater = Updater()
+        let commandLineTool = CommandLineTool(link: home.appending(path: ".local/bin/argus-cli"),
+                                              target: Bundle.main.bundleURL.appending(path: "Contents/MacOS/argus-cli"), home: home)
         settings = SettingsWindowController(makeView: {
-            AnyView(SettingsView(state: state, commands: commands, loginItem: loginItem, updater: updater))
+            AnyView(SettingsView(state: state, commands: commands, loginItem: loginItem, commandLineTool: commandLineTool, updater: updater))
         })
         manager = ManagerWindowController(makeView: { [weak self] in
             AnyView(ManagerView(state: state, commands: commands, preferences: preferences) { self?.showSettings(nil) })

@@ -63,6 +63,14 @@ public struct VaultError: Error, Equatable, CustomStringConvertible {
         self.sharedWith = sharedWith
     }
     public var description: String { reason }
+
+    /// The tool's exclusive section timed out behind another process (the app, argus-cli); nothing ran.
+    public static func busy(_ tool: Tool) -> VaultError {
+        VaultError("\(tool.displayName) is busy in another Argus process — try again in a moment. Nothing was written.")
+    }
+
+    /// This is `busy(tool)`: a retry may succeed.
+    public func isBusy(_ tool: Tool) -> Bool { reason == Self.busy(tool).reason }
 }
 
 /// A removed entry's raw file bytes, kept in memory for undo.
@@ -197,7 +205,7 @@ public actor Vault {
         let url = Self.lockURL(vaultURL, tool), wait = lockWait
         let task = Task<T, Error> {
             await previous?.value
-            let lock = try await ToolLock.acquire(url, waiting: wait, busy: "\(tool.displayName) is busy in another Argus process — try again in a moment. Nothing was written.")
+            let lock = try await ToolLock.acquire(url, waiting: wait, busy: VaultError.busy(tool).reason)
             defer { lock.release() }
             // A write the other process staged and then died before committing (a renewal's rotated token) is settled
             // before this body reads the tool's entries; while the lock is held, no write is under way.

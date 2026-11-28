@@ -133,10 +133,13 @@ extension ToolSnapshot {
         self.now = now
         let stored = defaults.integer(forKey: Self.intervalKey)
         intervalMinutes = Self.intervals.contains(stored) ? stored : 5
-        for tool in Tool.allCases where tool.supportsContexts {
-            addedContexts[tool] = defaults.data(forKey: Self.contextsKey(tool))
-                .flatMap { try? JSONDecoder().decode([ToolContext].self, from: $0) }?.filter { $0.tool == tool && !$0.isDefault } ?? []
-        }
+        for tool in Tool.allCases where tool.supportsContexts { addedContexts[tool] = storedContexts(tool) }
+    }
+
+    /// The tool's added contexts as stored (defaults key "contexts.<tool>"), the default not among them.
+    private func storedContexts(_ tool: Tool) -> [ToolContext] {
+        defaults.data(forKey: Self.contextsKey(tool))
+            .flatMap { try? JSONDecoder().decode([ToolContext].self, from: $0) }?.filter { $0.tool == tool && !$0.isDefault } ?? []
     }
 
     static func contextsKey(_ tool: Tool) -> String { "contexts.\(tool.rawValue)" }
@@ -207,5 +210,79 @@ extension ToolSnapshot {
         var s = status[key] ?? AccountStatus(reading: nil, stale: false, error: nil, flag: .ok)
         change(&s)
         status[key] = s
+    }
+}
+
+// MARK: - Contexts, edited by the app and by argus-cli
+
+/// Why a context can't be added; never carries a credential.
+public struct ContextError: Error, Equatable, CustomStringConvertible {
+    public let message: String
+    public init(_ message: String) { self.message = message }
+    public var description: String { message }
+}
+
+extension AppState {
+    /// Reads the stored contexts again, as argus-cli may have changed them; a context gone drops its live login and list.
+    public func reloadContexts() {
+        for tool in Tool.allCases where tool.supportsContexts {
+            let stored = storedContexts(tool)
+            guard stored != addedContexts[tool] ?? [] else { continue }
+            addedContexts[tool] = stored
+            let ids = Set(contexts(tool).map(\.id))
+            live[tool] = live[tool]?.filter { ids.contains($0.key) }
+            entries[tool] = entries[tool]?.filter { ids.contains($0.key) }
+        }
+    }
+
+    /// Adds a context for `tool` at `path`, as the shell exports it (a leading `~/` expanded, as the shell does); an empty
+    /// name takes the folder's. The stored list is read again and written inside the tool's exclusive section, so the app
+    /// and argus-cli never write over each other's edit. Throws `ContextError` why not, or the section's `VaultError`.
+    public func addContext(_ tool: Tool, path rawPath: String, name rawName: String, home: URL, codexHome: URL, vault: Vault) async throws -> ToolContext {
+        guard tool.supportsContexts else { throw ContextError("\(tool.displayName) has no setting for another folder.") }
+        var path = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        if path == "~" || path.hasPrefix("~/") { path = home.path + path.dropFirst() }
+        guard path.hasPrefix("/") else { throw ContextError("Use the full path, as the shell exports it.") }
+        var name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty {
+            let last = URL(fileURLWithPath: path).lastPathComponent
+            name = last.hasPrefix(".") && last.count > 1 ? String(last.dropFirst()) : last
+        }
+        let context = ToolContext(tool: tool, path: path, name: name)
+        return try await vault.exclusive(tool) {
+            try await MainActor.run {
+                self.reloadContexts()
+                // Claude Code names its Keychain item after the exact text, but `/x`, `/x/` and a link to it share its files.
+                func folder(_ p: String) -> String { URL(fileURLWithPath: p).resolvingSymlinksInPath().path }
+                let taken = self.contexts(tool).compactMap { c in c.path.map(folder) ?? (tool == .codex ? folder(codexHome.path) : nil) }
+                guard !taken.contains(folder(path)) else { throw ContextError("That folder is already a \(tool.displayName) context.") }
+                guard !self.contexts(tool).contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
+                    throw ContextError("Another \(tool.displayName) context is named \(name).")
+                }
+                self.addedContexts[tool, default: []].append(context)
+                self.saveContexts(tool)
+                return context
+            }
+        }
+    }
+
+    /// Forgets an added context, the stored list read again and written inside the tool's exclusive section. Its folder,
+    /// logins and saved-login files are left alone. Throws the section's `VaultError`.
+    public func removeContext(_ context: ToolContext, vault: Vault) async throws {
+        guard !context.isDefault else { return }
+        let tool = context.tool
+        try await vault.exclusive(tool) {
+            await MainActor.run {
+                self.reloadContexts()
+                self.addedContexts[tool]?.removeAll { $0.id == context.id }
+                self.live[tool]?[context.id] = nil
+                self.entries[tool]?[context.id] = nil
+                self.saveContexts(tool)
+            }
+        }
+    }
+
+    private func saveContexts(_ tool: Tool) {
+        if let data = try? JSONEncoder().encode(addedContexts[tool] ?? []) { defaults.set(data, forKey: Self.contextsKey(tool)) }
     }
 }

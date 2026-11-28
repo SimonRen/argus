@@ -56,7 +56,11 @@ let cli = ArgusCLI(env: env, vault: vault, defaults: defaults, processes: .syste
                        for sig in held { signal(sig, SIG_DFL) }
                        return await CodexDaemon.restart(context, env: env)
                    },
-                   out: { print($0) }, err: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) })
+                   out: { print($0) }, err: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) },
+                   confirm: isatty(STDIN_FILENO) == 0 ? nil : { question in
+                       FileHandle.standardError.write(Data(question.utf8))
+                       return ["y", "yes"].contains(readLine()?.trimmingCharacters(in: .whitespaces).lowercased() ?? "")
+                   })
 let outcome = await cli.run(arguments)
 if outcome.changed { notify_post(ArgusCLI.changedNotification) }
 exit(outcome.status)

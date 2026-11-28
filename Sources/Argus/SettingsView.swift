@@ -30,11 +30,12 @@ import SwiftUI
     }
 }
 
-/// Polling, launch at login and updates (ui/manager-redesign/Settings.dc.html).
+/// Polling, launch at login, the command-line tool and updates (ui/manager-redesign/Settings.dc.html).
 struct SettingsView: View {
     let state: AppState
     let commands: AccountCommands
     let loginItem: LoginItemController
+    let commandLineTool: CommandLineTool
     let updater: Updater
     @Environment(\.colorScheme) private var scheme
 
@@ -64,6 +65,17 @@ struct SettingsView: View {
                 }
             }
             card(t) {
+                row(height: 56) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Command-line tool").font(.system(size: 13, weight: .medium))
+                        Text(commandLineTool.text).font(.system(size: 11.5))
+                            .foregroundStyle(commandLineTool.problem == nil ? t.ter : t.deadText).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    if let title = commandLineTool.buttonTitle { Button(title) { commandLineTool.install() } }
+                }
+            }
+            card(t) {
                 row(height: 52) {
                     Text("Argus").font(.system(size: 13, weight: .medium))
                     Text("Version \(version)").font(.system(size: 12.5)).foregroundStyle(t.ter)
@@ -84,6 +96,7 @@ struct SettingsView: View {
         .fixedSize(horizontal: false, vertical: true)
         .foregroundStyle(t.text)
         .background(t.win)
+        .onAppear { commandLineTool.refresh() }
     }
 
     private func card(_ t: Theme, @ViewBuilder content: () -> some View) -> some View {

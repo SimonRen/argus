@@ -8,10 +8,11 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
 
 ### Added
 
-- `argus-cli`, a command-line companion inside Argus.app. `argus-cli list` shows each profile's accounts and their last readings, `argus-cli save <tool> [-p <profile>]` saves a profile's live login, and `argus-cli switch <tool> <account> [-p <profile>]` switches it, whether Argus is open or not. Link it onto your PATH with `ln -s /Applications/Argus.app/Contents/MacOS/argus-cli ~/.local/bin/argus-cli` (or `~/Applications/…`).
+- `argus-cli`, a command-line companion inside Argus.app. `argus-cli list` shows each profile's accounts and their last readings, `argus-cli save <tool> [-p <profile>]` saves a profile's live login, and `argus-cli switch <tool> <account> [-p <profile>]` switches it, whether Argus is open or not. `argus-cli remove` deletes a saved account, and `argus-cli profile add` / `profile remove` manage profiles. Settings → Command-line tool → Install links it into `~/.local/bin`.
 
 ### Changed
 
+- Adding or removing a context in the manager re-reads the stored list first, so it never undoes a profile argus-cli just added or removed; the manager and popover pick up argus-cli's changes at once.
 - Undo after Remove keeps the removed login and its banner when argus-cli is busy with that tool, so it can be tried again.
 
 ## [0.8.0] - 2026-11-17

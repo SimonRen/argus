@@ -21,5 +21,6 @@ A launching process could also promote another's staged file while that write is
 - A lock held by a crashed process is released by the kernel.
 - Once the lock is held, the tool's staged files are settled before the body runs. No write is under way then, so a leftover is a write the other process staged and never committed, such as a renewal's rotated token when the app died mid-commit. It must win over the committed copy before a switch reads it.
 - A busy switch is refused ("Nothing was written"), and a busy Save is refused with the same text. A busy renewal or sync-back is skipped and retried at the next batch. A busy Remove says so, and a busy Undo keeps the removed bytes and its banner for another try.
+- Adding or removing a context (the app's or argus-cli's) re-reads the stored `contexts.<tool>` list and writes it inside the same section, so neither process writes its in-memory list over the other's edit.
 - Risk: polling is unfair, so a section that waits behind a long run of the other process's sections can time out. It is rare at one owner's pace, and the operation retries.
 - Builds of Argus before this lock ignore it. argus-cli ships inside the app bundle, so the two are always the same version.

@@ -1,7 +1,7 @@
 import Foundation
 
 /// argus-cli: list the profiles (a tool's contexts) and their accounts, Save a profile's live login, Switch a profile to
-/// a saved account, with the app's own vault, adapters and switch. Everything it touches is passed in; the executable
+/// a saved account, Remove a saved account, add and remove profiles, with the app's own vault, adapters and switch. Everything it touches is passed in; the executable
 /// (`Sources/ArgusCLI`) builds the live environment, as `AppDelegate` does for the app.
 @MainActor
 public struct ArgusCLI {
@@ -15,15 +15,26 @@ public struct ArgusCLI {
         usage: argus-cli list [<tool>] [-p <profile>] [--json]
                argus-cli save <tool> [-p <profile>]
                argus-cli switch <tool> <account> [-p <profile>]
+               argus-cli remove <tool> <account> [-p <profile>] [--yes]
+               argus-cli profile add <tool> <path> [--name <name>]
+               argus-cli profile remove <tool> <profile>
 
         <tool>     claude, codex or agy
         <profile>  a profile's name as Argus shows it, or "default". Without -p: the profile whose folder
                    CLAUDE_CONFIG_DIR / CODEX_HOME names when the shell sets it, else the default
         <account>  a saved account's email, the part before its @, the start of its email, or the start of
                    its id (`list --json` shows it) when two logins share an email
+        <path>     the folder exactly as CLAUDE_CONFIG_DIR / CODEX_HOME will hold it; the name defaults to its
+                   last part. Removing a profile leaves its folder, logins and saved accounts on disk
+        --yes      remove without asking; needed when stdin isn't a terminal. Removing deletes the saved
+                   login file and can't be undone
 
-        Exit status: 0 done (or nothing to do), 1 refused or failed, 2 usage or no such profile or account.
+        Exit status: 0 done (or nothing to do), 1 refused or failed, 2 usage or no such profile or account,
+        75 busy in another Argus process (try again).
         """
+
+    /// Exit status when the tool is busy in another Argus process: `EX_TEMPFAIL`, a retry may succeed.
+    public static let busyStatus: Int32 = 75
 
     let env: ToolEnvironment
     let vault: Vault
@@ -39,11 +50,14 @@ public struct ArgusCLI {
     let restartDaemon: @Sendable (ToolContext) async -> String?
     let out: (String) -> Void
     let err: (String) -> Void
+    /// Asks a yes/no question on the terminal; nil when stdin isn't one, so a removal needs `--yes`.
+    let confirm: ((String) -> Bool)?
 
     public init(env: ToolEnvironment, vault: Vault, defaults: UserDefaults, processes: ProcessListing, readingsFile: URL?,
                 shell: [String: String], version: String, now: @escaping @Sendable () -> Date = { Date() },
                 lockTiming: ClaudeLockTiming = .standard, restartDaemon: @escaping @Sendable (ToolContext) async -> String?,
-                out: @escaping (String) -> Void, err: @escaping (String) -> Void) {
+                out: @escaping (String) -> Void, err: @escaping (String) -> Void, confirm: ((String) -> Bool)? = nil) {
+        self.confirm = confirm
         self.env = env
         self.vault = vault
         self.defaults = defaults
@@ -58,7 +72,7 @@ public struct ArgusCLI {
         self.err = err
     }
 
-    /// What a command ended with: its exit status, and whether it was a save or switch (worth telling the app).
+    /// What a command ended with: its exit status, and whether it changed what the app shows (worth telling the app).
     public struct Outcome: Sendable, Equatable {
         public let status: Int32
         public let changed: Bool
@@ -113,18 +127,22 @@ public struct ArgusCLI {
             out(text)
             return Outcome(status: 0, changed: false)
         }
-        var positional: [String] = [], profile: String?, json = false
+        var positional: [String] = [], profile: String?, name: String?, json = false, yes = false
         var rest = arguments[...]
         while let word = rest.popFirst() {
             switch word {
             case "--json":
                 json = true
-            case "-p", "--profile":
-                guard let name = rest.popFirst() else { throw Failure(2, "\(word) needs a profile name.\n\n\(Self.usage)") }
-                profile = name
+            case "-y", "--yes":
+                yes = true
+            case "-p", "--profile", "--name":
+                guard let value = rest.popFirst() else { throw Failure(2, "\(word) needs a name.\n\n\(Self.usage)") }
+                if word == "--name" { name = value } else { profile = value }
             default:
                 if word.hasPrefix("--profile=") {
                     profile = String(word.dropFirst("--profile=".count))
+                } else if word.hasPrefix("--name=") {
+                    name = String(word.dropFirst("--name=".count))
                 } else if word.hasPrefix("-"), word.count > 1 {
                     throw Failure(2, "Unknown option \(word).\n\n\(Self.usage)")
                 } else {
@@ -136,6 +154,8 @@ public struct ArgusCLI {
         guard let command = positional.first else { throw usage("No command given.") }
         let operands = Array(positional.dropFirst())
         let state = AppState(defaults: defaults, now: now)
+        guard name == nil || command == "profile" else { throw usage("--name is for profile add.") }
+        guard !yes || command == "remove" else { throw usage("--yes is for remove.") }
         switch command {
         case "list":
             guard operands.count <= 1 else { throw usage("list takes at most one tool.") }
@@ -153,6 +173,20 @@ public struct ArgusCLI {
             let tool = try tool(operands[0])
             let target = try context(tool, named: profile, in: state)
             return try await switchTo(operands[1], in: target, alongside: state.contexts(tool))
+        case "remove":
+            guard operands.count == 2, !json else { throw usage("remove takes a tool and an account.") }
+            let target = try context(try tool(operands[0]), named: profile, in: state)
+            return try await remove(operands[1], in: target, confirmed: yes)
+        case "profile":
+            guard operands.count == 3, profile == nil, !json else { throw usage("profile add takes a tool and a path; profile remove a tool and a profile.") }
+            let tool = try tool(operands[1])
+            switch operands[0] {
+            case "add": return try await addProfile(tool, path: operands[2], name: name ?? "", state: state)
+            case "remove":
+                guard name == nil else { throw usage("--name is for profile add.") }
+                return try await removeProfile(try context(tool, named: operands[2], in: state), state: state)
+            default: throw usage("Unknown profile command \(operands[0]): use add or remove.")
+            }
         default:
             throw usage("Unknown command \(command).")
         }
@@ -192,13 +226,13 @@ public struct ArgusCLI {
 
     /// A saved account of the profile: its email, the part before its @, the start of its email, or the start of its id
     /// (8 or more characters, for two logins sharing an email), whichever first matches exactly one.
-    private func account(_ query: String, in context: ToolContext) async throws -> AccountKey {
+    private func account(_ query: String, in context: ToolContext) async throws -> (key: AccountKey, label: String) {
         let saved = await vault.entries(context).compactMap { entry -> VaultEnvelope? in
             if case .valid(let e) = entry, e.identity.isComplete { e } else { nil }
         }
         let q = query.lowercased()
         // An empty name (an unset shell variable) would be the start of every email.
-        guard !q.trimmingCharacters(in: .whitespaces).isEmpty else { throw Failure(2, "Name the account to switch to.") }
+        guard !q.trimmingCharacters(in: .whitespaces).isEmpty else { throw Failure(2, "Name the account.") }
         let tests: [(VaultEnvelope) -> Bool] = [
             { $0.label.lowercased() == q },
             { $0.label.lowercased().prefix { $0 != "@" } == q },
@@ -207,7 +241,7 @@ public struct ArgusCLI {
         ]
         for test in tests {
             let found = saved.filter(test)
-            if found.count == 1 { return AccountKey(tool: context.tool, id: found[0].identity.fileID) }
+            if found.count == 1 { return (AccountKey(tool: context.tool, id: found[0].identity.fileID), found[0].label) }
             if found.count > 1 {
                 let which = found.map { "\($0.label) (\($0.identity.fileID.prefix(8)))" }.sorted().joined(separator: ", ")
                 throw Failure(2, "\"\(query)\" matches several saved accounts of \(Self.named(context)): \(which). Give more of the email, or the id.")
@@ -242,7 +276,7 @@ public struct ArgusCLI {
         }
         switch await vault.saveLive(adapter(context), in: context) {
         case .refused(let why):
-            throw Failure(1, "\(Self.named(context)) wasn't saved: \(why).")
+            throw Failure(Self.status(why, context.tool), "\(Self.named(context)) wasn't saved: \(Self.sentence(why))")
         case let result:
             out(result.message)
             return Outcome(status: 0, changed: true)
@@ -250,7 +284,7 @@ public struct ArgusCLI {
     }
 
     private func switchTo(_ query: String, in context: ToolContext, alongside contexts: [ToolContext]) async throws -> Outcome {
-        let key = try await account(query, in: context)
+        let key = try await account(query, in: context).key
         switch await switcher.switchTo(key, in: context, alongside: contexts) {
         case .noOp:
             out("\(Self.named(context)) already signs in as that account.")
@@ -258,7 +292,7 @@ public struct ArgusCLI {
         case .refused(let why), .failed(let why):
             // A failed switch may still have kept the outgoing login: the app re-reads either way.
             err(why)
-            return Outcome(status: 1, changed: true)
+            return Outcome(status: Self.status(why, context.tool), changed: true)
         case .switched(let notice, let daemonRunning):
             out(notice)
             if daemonRunning, context.tool == .codex {
@@ -271,6 +305,66 @@ public struct ArgusCLI {
             }
             return Outcome(status: 0, changed: true)
         }
+    }
+
+    /// 75 for the vault's busy refusal, else 1.
+    private static func status(_ why: String, _ tool: Tool) -> Int32 {
+        why == VaultError.busy(tool).reason ? busyStatus : 1
+    }
+
+    private func failure(_ error: Error, _ tool: Tool, _ lead: String) -> Failure {
+        if let error = error as? VaultError { return Failure(error.isBusy(tool) ? Self.busyStatus : 1, "\(lead): \(Self.sentence(error.reason))") }
+        return Failure(1, "\(lead): \(Self.sentence("\(error)"))")
+    }
+
+    /// The text ending in a full stop.
+    private static func sentence(_ text: String) -> String { text.hasSuffix(".") ? text : text + "." }
+
+    /// Deletes a saved account from the profile's list, as the app's Remove does, after a yes on the terminal or `--yes`.
+    /// There is no Undo here: the app holds Undo's bytes in memory.
+    private func remove(_ query: String, in context: ToolContext, confirmed: Bool) async throws -> Outcome {
+        let (key, label) = try await account(query, in: context)
+        if !confirmed {
+            guard let confirm else { throw Failure(2, "remove deletes the saved login of \(label): pass --yes to confirm.") }
+            guard confirm("Remove \(label) from \(Self.named(context))? Its saved login file is deleted and can't be restored. [y/N] ") else {
+                throw Failure(1, "Nothing was removed.")
+            }
+        }
+        let vault = vault
+        do {
+            _ = try await vault.exclusive(context.tool) { try await vault.remove(context, id: key.id) }
+        } catch {
+            throw failure(error, context.tool, "\(label) wasn't removed from \(Self.named(context))")
+        }
+        out("Removed \(label) from \(Self.named(context)). Its saved login file was deleted.")
+        return Outcome(status: 0, changed: true)
+    }
+
+    /// Adds a profile with the app's own rules, the stored list edited inside the tool's exclusive section.
+    private func addProfile(_ tool: Tool, path: String, name: String, state: AppState) async throws -> Outcome {
+        let context: ToolContext
+        do {
+            context = try await state.addContext(tool, path: path, name: name, home: env.home, codexHome: env.codexHome, vault: vault)
+        } catch {
+            throw failure(error, tool, "No profile was added")
+        }
+        out("Added profile \(context.name) for \(tool.displayName): \(context.assignment ?? "").")
+        return Outcome(status: 0, changed: true)
+    }
+
+    /// Forgets a profile, as the app's Remove Context does: a Claude switch cut short there is finished first, and its
+    /// folder, logins and saved accounts stay on disk.
+    private func removeProfile(_ context: ToolContext, state: AppState) async throws -> Outcome {
+        guard !context.isDefault else { throw Failure(2, "The default profile can't be removed.") }
+        if context.tool == .claude { _ = await switcher.settleInterruptedSwitch(in: context) }
+        do {
+            try await state.removeContext(context, vault: vault)
+        } catch {
+            throw failure(error, context.tool, "\(Self.named(context)) wasn't removed")
+        }
+        out("Removed profile \(context.name) from \(context.tool.displayName). Its folder, logins and saved accounts are left on disk; "
+            + "adding the same path again brings them back.")
+        return Outcome(status: 0, changed: true)
     }
 
     // MARK: - list

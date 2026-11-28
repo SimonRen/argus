@@ -249,24 +249,13 @@ extension AccountCommands {
     /// Adds a context for `tool` at `path`, as the shell exports it (a leading `~/` is expanded, as the shell does);
     /// an empty name takes the folder's. -> why not, else nil. Its saved list and live login are read at once (no network).
     public func addContext(_ tool: Tool, path rawPath: String, name rawName: String) async -> String? {
-        guard tool.supportsContexts else { return "\(tool.displayName) has no setting for another folder." }
-        var path = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        if path == "~" || path.hasPrefix("~/") { path = switcher.env.home.path + path.dropFirst() }
-        guard path.hasPrefix("/") else { return "Use the full path, as the shell exports it." }
-        // Claude Code names its Keychain item after the exact text, but `/x`, `/x/` and a link to it share its files.
-        func folder(_ p: String) -> String { URL(fileURLWithPath: p).resolvingSymlinksInPath().path }
-        let taken = state.contexts(tool).compactMap { c in c.path.map(folder) ?? (tool == .codex ? folder(switcher.env.codexHome.path) : nil) }
-        guard !taken.contains(folder(path)) else { return "That folder is already a \(tool.displayName) context." }
-        var name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if name.isEmpty {
-            let last = URL(fileURLWithPath: path).lastPathComponent
-            name = last.hasPrefix(".") && last.count > 1 ? String(last.dropFirst()) : last
+        do {
+            _ = try await state.addContext(tool, path: rawPath, name: rawName, home: switcher.env.home, codexHome: switcher.env.codexHome, vault: vault)
+        } catch let error as ContextError {
+            return error.message
+        } catch {
+            return "\(error)"
         }
-        guard !state.contexts(tool).contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
-            return "Another \(tool.displayName) context is named \(name)."
-        }
-        state.addedContexts[tool, default: []].append(ToolContext(tool: tool, path: path, name: name))
-        saveContexts(tool)
         // A path added before brings back the list it had.
         await poller.reloadVault()
         await poller.rereadLive([tool])
@@ -280,14 +269,11 @@ extension AccountCommands {
         let tool = context.tool
         // A switch there cut short is finished while the context is still known.
         if tool == .claude { await switcher.settleInterruptedSwitch(contexts: [context]) }
-        state.addedContexts[tool]?.removeAll { $0.id == context.id }
-        state.live[tool]?[context.id] = nil
-        state.entries[tool]?[context.id] = nil
-        saveContexts(tool)
+        do {
+            try await state.removeContext(context, vault: vault)
+        } catch {
+            return "\(error)"
+        }
         return nil
-    }
-
-    private func saveContexts(_ tool: Tool) {
-        if let data = try? JSONEncoder().encode(state.addedContexts[tool] ?? []) { state.defaults.set(data, forKey: AppState.contextsKey(tool)) }
     }
 }
