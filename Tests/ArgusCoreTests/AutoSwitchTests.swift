@@ -115,6 +115,25 @@ fileprivate func key(_ tag: String) -> AccountKey { testKey(testLogin(.claude, t
         #expect(decide(snapshot(live: "a", [hot, target, spent]), on { $0.modelWindows = true }) == .switchTo(key("b")))
     }
 
+    @Test func `REQ/F11-AC-11.c14 an account's own cap wins over the global one, for leaving it and for switching to it`() {
+        let others = [account("b", reading(40, 60)), account("c", reading(20, 30))]
+        // a capped at 80 leaves at 80 though the global cap is 98; uncapped, 85 is only a watch.
+        #expect(decide(snapshot(live: "a", [account("a", reading(80, 50), live: true)] + others), on { $0.caps[AutoSwitchSettings.capKey(key("a"))] = 80 }) == .switchTo(key("c")))
+        #expect(decide(snapshot(live: "a", [account("a", reading(85, 50), live: true)] + others)) == .none)
+        // a capped at 98 under a global 90 stays put at 92 (in its watch band), where the global cap alone would switch.
+        #expect(decide(snapshot(live: "a", [account("a", reading(92, 50), live: true)] + others), on { $0.threshold = 90 }) == .switchTo(key("c")))
+        #expect(decide(snapshot(live: "a", [account("a", reading(92, 50), live: true)] + others),
+                       on { $0.threshold = 90; $0.caps[AutoSwitchSettings.capKey(key("a"))] = 98 }) == .watch)
+        // A target must sit the margin under its own cap: c at 75 is full enough at its cap of 80, so b is taken.
+        let hot = account("a", reading(99, 50), live: true)
+        let capped = on { $0.caps[AutoSwitchSettings.capKey(key("c"))] = 80 }
+        #expect(decide(snapshot(live: "a", [hot, account("b", reading(60, 60)), account("c", reading(75, 10))]), capped) == .switchTo(key("b")))
+        #expect(decide(snapshot(live: "a", [hot, account("b", reading(60, 60)), account("c", reading(75, 10))])) == .switchTo(key("b")))
+        #expect(decide(snapshot(live: "a", [hot, account("b", reading(60, 60)), account("c", reading(65, 10))]), capped) == .switchTo(key("b")))
+        #expect(decide(snapshot(live: "a", [hot, account("c", reading(75, 10))]), capped) == .exhausted(nextReset: nil))
+        #expect(decide(snapshot(live: "a", [hot, account("c", reading(70, 10))]), capped) == .switchTo(key("c")))
+    }
+
     @Test func `REQ/F11-AC-11.c7 settings and skips persist in the app's defaults, the threshold only as offered`() throws {
         let defaults = try #require(UserDefaults(suiteName: "argus-auto-\(UUID().uuidString)"))
         #expect(AutoSwitchSettings(defaults: defaults) == AutoSwitchSettings())
@@ -129,6 +148,14 @@ fileprivate func key(_ tag: String) -> AccountKey { testKey(testLogin(.claude, t
         #expect(loaded.isSkipped("id-1", in: work) && !loaded.isSkipped("id-1", in: .default(.claude)))
         defaults.set(97, forKey: "autoSwitch.threshold")
         #expect(AutoSwitchSettings(defaults: defaults).threshold == 98)
+        defaults.set(80, forKey: "autoSwitch.threshold")
+        #expect(AutoSwitchSettings(defaults: defaults).threshold == 80)
+        // Per-account caps: only offered values load; nil follows the global one.
+        let a = AccountKey(tool: .claude, id: "id-a"), b = AccountKey(tool: .codex, id: "id-a")
+        defaults.set([AutoSwitchSettings.capKey(a): 90, AutoSwitchSettings.capKey(b): 42], forKey: "autoSwitch.caps")
+        let capped = AutoSwitchSettings(defaults: defaults)
+        #expect(capped.cap(a) == 90 && capped.threshold(for: a) == 90)
+        #expect(capped.cap(b) == nil && capped.threshold(for: b) == 80)
     }
 }
 
@@ -353,5 +380,23 @@ fileprivate final class NoteBox: @unchecked Sendable {
         let watching = await until { rig.watchSleeper.durations.contains(.seconds(60)) }
         #expect(watching)
         #expect(rig.liveTag == "a")
+    }
+
+    @Test func `REQ/F11-AC-11.c15 a cap set from the manager is saved and switches that account away earlier`() async throws {
+        let rig = try AutoRig()
+        try await rig.seed(["a", "b"], live: "a")
+        rig.usage["a"] = (85, 40)
+        rig.auto.setEnabled(.codex, true)
+        await rig.poller.runBatch()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(rig.liveTag == "a")
+        rig.auto.setCap(rig.key("a"), 80)
+        #expect(AutoSwitchSettings(defaults: rig.defaults).cap(rig.key("a")) == 80)
+        let moved = await until { rig.liveTag == "b" }
+        #expect(moved)
+        let noticed = await until { rig.commands.notice?.hasPrefix("Auto-switched at 80% used.") == true }
+        #expect(noticed)
+        rig.auto.setCap(rig.key("a"), nil)
+        #expect(AutoSwitchSettings(defaults: rig.defaults).cap(rig.key("a")) == nil)
     }
 }

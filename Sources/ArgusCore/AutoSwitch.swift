@@ -15,13 +15,15 @@ public struct AutoSwitchSettings: Sendable, Equatable {
     public var restartCodex = true
     /// Saved accounts auto-switch never switches to, as `skipKey(context, accountID)`.
     public var skipped: Set<String> = []
+    /// Accounts with their own cap (one of `thresholds`), as `capKey(key)`; it wins over `threshold` in every profile.
+    public var caps: [String: Int] = [:]
 
-    public static let thresholds = [90, 95, 98]
+    public static let thresholds = [80, 90, 95, 98]
 
     public init() {}
 
     static let toolsKey = "autoSwitch.tools", thresholdKey = "autoSwitch.threshold", modelWindowsKey = "autoSwitch.modelWindows"
-    static let restartCodexKey = "autoSwitch.restartCodex", skippedKey = "autoSwitch.skipped"
+    static let restartCodexKey = "autoSwitch.restartCodex", skippedKey = "autoSwitch.skipped", capsKey = "autoSwitch.caps"
 
     public init(defaults: UserDefaults) {
         tools = Set((defaults.stringArray(forKey: Self.toolsKey) ?? []).compactMap(Tool.init(rawValue:)))
@@ -30,6 +32,7 @@ public struct AutoSwitchSettings: Sendable, Equatable {
         modelWindows = defaults.bool(forKey: Self.modelWindowsKey)
         restartCodex = defaults.object(forKey: Self.restartCodexKey) as? Bool ?? true
         skipped = Set(defaults.stringArray(forKey: Self.skippedKey) ?? [])
+        caps = (defaults.dictionary(forKey: Self.capsKey) as? [String: Int] ?? [:]).filter { Self.thresholds.contains($0.value) }
     }
 
     func save(to defaults: UserDefaults) {
@@ -38,12 +41,22 @@ public struct AutoSwitchSettings: Sendable, Equatable {
         defaults.set(modelWindows, forKey: Self.modelWindowsKey)
         defaults.set(restartCodex, forKey: Self.restartCodexKey)
         defaults.set(skipped.sorted(), forKey: Self.skippedKey)
+        defaults.set(caps, forKey: Self.capsKey)
     }
 
     /// A skip is per profile: an account can be a target in one profile and not another.
     public static func skipKey(_ context: ToolContext, _ accountID: String) -> String { "\(context.tool.rawValue)|\(context.id)|\(accountID)" }
 
     public func isSkipped(_ accountID: String, in context: ToolContext) -> Bool { skipped.contains(Self.skipKey(context, accountID)) }
+
+    /// A cap belongs to the account (its subscription), so it holds in every profile that saves it.
+    public static func capKey(_ key: AccountKey) -> String { "\(key.tool.rawValue)|\(key.id)" }
+
+    /// The account's own cap, if it has one.
+    public func cap(_ key: AccountKey) -> Int? { caps[Self.capKey(key)] }
+
+    /// Used % at which this account counts as full: its own cap, else the global threshold.
+    public func threshold(for key: AccountKey) -> Int { cap(key) ?? threshold }
 }
 
 /// What auto-switch last did or found for a profile: its line in the manager.
@@ -98,11 +111,13 @@ public enum AutoSwitchPolicy {
         guard settings.tools.contains(snapshot.tool), case .signedIn(let login)? = snapshot.live, login.identity.isComplete,
               let live = snapshot.accounts.first(where: \.isLive), !live.stale, let fetched = live.reading?.fetchedAt,
               now.timeIntervalSince(fetched) <= maxAge, let liveUsed = used(live, settings) else { return .none }
-        let threshold = settings.threshold
+        // Each account is full at its own cap, else the global threshold: the live one leaves at its cap, and a target
+        // must sit the margin under its own.
+        let threshold = settings.threshold(for: live.key)
         guard liveUsed >= threshold - margin else { return .none }
         let candidates = snapshot.accounts.filter { a in
             guard !a.isLive, a.isSaved, a.flag == .ok, !a.stale, !excluded.contains(a.key.id), let reading = a.reading,
-                  let used = used(a, settings), used <= threshold - margin else { return false }
+                  let used = used(a, settings), used <= settings.threshold(for: a.key) - margin else { return false }
             return targetMaxAge.map { now.timeIntervalSince(reading.fetchedAt) <= $0 } ?? true
         }
         guard let best = candidates.max(by: { rank($0, settings) < rank($1, settings) }) else {
@@ -144,7 +159,7 @@ public enum AutoSwitchPolicy {
 
     /// When the live account's windows at the threshold reset; the latest of them, since all must clear.
     private static func nextReset(_ live: AccountSnapshot, _ settings: AutoSwitchSettings) -> Date? {
-        windows(live, settings).filter { Int($0.used.rounded()) >= settings.threshold }.compactMap(\.resetsAt).max()
+        windows(live, settings).filter { Int($0.used.rounded()) >= settings.threshold(for: live.key) }.compactMap(\.resetsAt).max()
     }
 }
 
@@ -208,6 +223,13 @@ public enum AutoSwitchPolicy {
     }
 
     public func setRestartCodex(_ on: Bool) { change { $0.restartCodex = on } }
+
+    /// The account's own cap (one of `thresholds`), or nil to follow the global one.
+    public func setCap(_ key: AccountKey, _ percent: Int?) {
+        guard percent.map(AutoSwitchSettings.thresholds.contains) ?? true else { return }
+        change { $0.caps[AutoSwitchSettings.capKey(key)] = percent }
+        if settings.tools.contains(key.tool) { Task { await evaluate(key.tool) } }
+    }
 
     public func setSkipped(_ accountID: String, in context: ToolContext, _ skipped: Bool) {
         let key = AutoSwitchSettings.skipKey(context, accountID)

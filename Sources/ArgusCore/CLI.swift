@@ -404,6 +404,7 @@ public struct ArgusCLI {
         var table = [["", "ACCOUNT", "PLAN"] + card.columns.map { $0.uppercased() } + ["UPDATED"]]
         for row in card.rows {
             let account = row.email + (row.isSaved ? "" : " (not saved)") + (auto.isSkipped(row.id.id, in: context) ? " (auto-switch skips)" : "")
+                + (auto.cap(row.id).map { " (auto-switch at \($0)%)" } ?? "")
             let cells: [String]
             if case .blocked(let why)? = row.banner {
                 cells = [why] + Array(repeating: "", count: card.columns.count - 1)
@@ -441,7 +442,8 @@ public struct ArgusCLI {
             live = card.liveRow?.email
             status = card.liveStatusText
             accounts = card.rows.map { row in
-                AccountJSON(row: row, account: snapshot.accounts.first { $0.key == row.id }, autoSkipped: auto.isSkipped(row.id.id, in: context))
+                AccountJSON(row: row, account: snapshot.accounts.first { $0.key == row.id }, autoSkipped: auto.isSkipped(row.id.id, in: context),
+                            autoSwitchAt: auto.threshold(for: row.id))
             }
         }
     }
@@ -456,9 +458,12 @@ public struct ArgusCLI {
         let windows: [WindowJSON]
         let updatedAt: Date?
         let autoSkipped: Bool
+        /// The used % at which auto-switch treats this account as full: its own cap, else the global one.
+        let autoSwitchAt: Int
 
-        init(row: AccountRow, account: AccountSnapshot?, autoSkipped: Bool) {
+        init(row: AccountRow, account: AccountSnapshot?, autoSkipped: Bool, autoSwitchAt: Int) {
             self.autoSkipped = autoSkipped
+            self.autoSwitchAt = autoSwitchAt
             id = row.id.id
             email = row.email
             plan = row.plan

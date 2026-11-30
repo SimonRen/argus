@@ -280,7 +280,8 @@ struct ManagerView: View {
             .padding(.horizontal, Columns.inset).frame(height: 36).frame(maxWidth: .infinity, alignment: .leading).background(t.thead)
             ForEach(card.rows) { row in
                 ManagerRowView(row: row, cells: row.cells(card.columns), context: selected, theme: t, columns: columns, commands: commands,
-                               autoSwitcher: autoSwitcher, autoSkipped: state.autoSwitch.isSkipped(row.id.id, in: selected))
+                               autoSwitcher: autoSwitcher, autoSkipped: state.autoSwitch.isSkipped(row.id.id, in: selected),
+                               autoCap: state.autoSwitch.cap(row.id), globalCap: state.autoSwitch.threshold)
             }
             Text(ManagerText.emptyHint(selected.tool)).font(.system(size: 12.5)).foregroundStyle(t.ter)
                 .padding(.horizontal, Columns.inset).frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
@@ -418,6 +419,9 @@ private struct ManagerRowView: View {
     let autoSwitcher: AutoSwitcher
     /// Left out of auto-switch's targets in this profile.
     let autoSkipped: Bool
+    /// The account's own auto-switch cap, if set; else it follows `globalCap`.
+    let autoCap: Int?
+    let globalCap: Int
     /// Remove takes two clicks: the menu's Remove arms it for a few seconds, the red Remove deletes.
     @State private var armed = false
 
@@ -432,6 +436,7 @@ private struct ManagerRowView: View {
                     if let plan = row.plan, !plan.isEmpty { Chip(text: plan, theme: t) }
                     if !row.isSaved { Chip(text: "Not saved", theme: t) }
                     if autoSkipped { Chip(text: "Skipped by auto-switch", theme: t) }
+                    if let autoCap { Chip(text: "Auto-switch at \(autoCap)%", theme: t) }
                     let problem = PopoverText.problem(tool: tool, error: row.error, retryAt: row.retryAt, now: .now, timeZone: .current)
                     ForEach(Array(row.badges.enumerated()), id: \.offset) { item in
                         if case .stale(let age) = item.element {
@@ -504,6 +509,10 @@ private struct ManagerRowView: View {
                 Button("Refresh") { Task { await commands.refresh(row.id) } }.disabled(!row.refreshEnabled)
                 if row.isSaved {
                     Toggle("Skip when auto-switching", isOn: Binding(get: { autoSkipped }, set: { autoSwitcher.setSkipped(row.id.id, in: context, $0) }))
+                }
+                Picker("Auto-switch at", selection: Binding(get: { autoCap }, set: { autoSwitcher.setCap(row.id, $0) })) {
+                    Text("Use Settings (\(globalCap)%)").tag(Int?.none)
+                    ForEach(AutoSwitchSettings.thresholds, id: \.self) { Text("\($0)%").tag(Int?.some($0)) }
                 }
                 Button("Remove Saved Login…") { armed = true }.disabled(!row.removeEnabled)
             } label: {

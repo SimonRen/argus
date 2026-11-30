@@ -126,7 +126,8 @@ public enum PendingAction: Sendable, Equatable {
             if case .failed(let text) = outcome { show((automatic ? "Auto-switch: " : "") + text, problem: true) }
             return outcome
         }
-        let text = automatic ? "Auto-switched at \(state.autoSwitch.threshold)% used. " + switched : switched
+        let cap = expectingLive.map { state.autoSwitch.threshold(for: AccountKey(tool: key.tool, id: $0)) } ?? state.autoSwitch.threshold
+        let text = automatic ? "Auto-switched at \(cap)% used. " + switched : switched
         let refresh = Task { await poller.refreshLive() }
         if key.tool == .codex { restartContext = context }
         if daemonRunning, restartDaemon != nil {

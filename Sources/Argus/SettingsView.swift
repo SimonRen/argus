@@ -126,7 +126,10 @@ struct SettingsView: View {
             }
             t.hair.frame(height: 1)
             row(height: 48) {
-                Text("Switch at").font(.system(size: 13, weight: .medium))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Switch at").font(.system(size: 13, weight: .medium))
+                    Text("An account can have its own, from its ••• menu in the manager.").font(.system(size: 11.5)).foregroundStyle(t.ter)
+                }
                 Spacer()
                 Picker("Switch at", selection: Binding(get: { settings.threshold }, set: { autoSwitcher.setThreshold($0) })) {
                     ForEach(AutoSwitchSettings.thresholds, id: \.self) { Text("\($0)%").tag($0) }
