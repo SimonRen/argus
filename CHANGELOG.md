@@ -14,6 +14,12 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
 
 - Auto-switch's "Switch at" also offers 80 %.
 
+### Fixed
+
+- Auto-switch no longer acts on readings from before the Mac slept, waits for a running check of the other accounts before picking one, and only switches to a saved login the vendor has just accepted in that profile.
+- Auto-switch retries at the next reading after a passing problem (a busy lock, a network blip) instead of leaving that account out for 15 minutes, and never switches to an account another profile signed into meanwhile.
+- A removed profile's auto-switch watch stops, and an automatic Codex app-server restart always restarts the profile that switched.
+
 ## [0.9.0] - 2026-11-28
 
 ### Added

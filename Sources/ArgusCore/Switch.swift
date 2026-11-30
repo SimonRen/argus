@@ -175,11 +175,15 @@ public struct Switcher: Sendable {
     /// one another context of `alongside` runs on (a copied folder), since the two would spend each other's refresh token.
     /// `expectingLive`: the account an automatic switch decided on leaving; a different live login (a manual or argus-cli
     /// switch in between) refuses it, nothing written.
+    /// `stillWanted`: asked once the tool's lock is held, before anything is read or written; false refuses.
     public func switchTo(_ key: AccountKey, in context: ToolContext? = nil, alongside contexts: [ToolContext] = [],
-                         expectingLive: String? = nil) async -> SwitchOutcome {
+                         expectingLive: String? = nil, stillWanted: (@Sendable () async -> Bool)? = nil) async -> SwitchOutcome {
         let switcher = context.map(scoped) ?? self
         do {
-            return try await vault.exclusive(key.tool) { await switcher.transaction(key, alongside: contexts, expectingLive: expectingLive) }
+            return try await vault.exclusive(key.tool) {
+                if let stillWanted, await !stillWanted() { return .refused("Auto-switch no longer wants this switch. Nothing was written.") }
+                return await switcher.transaction(key, alongside: contexts, expectingLive: expectingLive)
+            }
         } catch let error as VaultError {
             return .refused(error.reason)   // the tool's lock: nothing ran
         } catch {
@@ -232,6 +236,9 @@ public struct Switcher: Sendable {
         let refresh = tokenSet(key.tool, bytes: payload)?.refreshToken
         for other in contexts where other.tool == key.tool && other.path != env.contextPaths[key.tool] {
             switch await adapter(key.tool).scoped(to: other).readLive() {
+            case .signedIn(let login) where expectingLive != nil && login.identity.fileID == key.id:
+                // Automatic only: two profiles draining one account's allowance isn't room, even on separate sign-ins.
+                return .refused("\(target.label.isEmpty ? "That account" : target.label) is live in \(other.name) now, so auto-switch leaves it. Nothing was written.")
             case .signedIn(let login) where refresh != nil && login.tokens.refreshToken == refresh:
                 let email = target.label.isEmpty ? "That account" : target.label
                 return .refused("\(email)'s saved login is the very one \(other.name) runs on, so one of them would be signed out at the next renewal. "
@@ -328,11 +335,6 @@ public struct Switcher: Sendable {
         let tool = target.tool
         let name = named(tool)
         let live = await adapter(tool).readLive()
-        if let expectingLive {
-            guard case .signedIn(let login) = live, login.identity.fileID == expectingLive else {
-                return .refused("\(name)'s live login changed since the automatic switch was decided. Nothing was written.")
-            }
-        }
         switch live {
         case .unknown:
             return .refused("\(name)'s login can't be read right now, so switching \(name) is paused. Nothing was written — retry in a moment.")
@@ -342,6 +344,11 @@ public struct Switcher: Sendable {
             return .noOp
         default:
             break
+        }
+        if let expectingLive {
+            guard case .signedIn(let login) = live, login.identity.fileID == expectingLive else {
+                return .refused("\(name)'s live login changed since the automatic switch was decided. Nothing was written.")
+            }
         }
         var outgoing = "the previous login"
         if case .signedIn(let login) = live {

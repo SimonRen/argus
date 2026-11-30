@@ -106,29 +106,38 @@ public enum AutoSwitchPolicy {
     /// - Parameters:
     ///   - excluded: account ids that may not be targets here (skipped, barred after a refusal, live in another profile).
     ///   - targetMaxAge: at the switch, the target's reading must be this fresh; nil while only looking.
+    ///   - freshSince: readings fetched before this (the last wake) count as unread.
+    ///   - waitForUnread: while a batch is still reading, a possible target without a fresh reading holds the switch back.
     public static func decide(_ snapshot: ToolSnapshot, settings: AutoSwitchSettings, excluded: Set<String>, lastLiveChange: Date?,
-                              now: Date, targetMaxAge: TimeInterval? = nil) -> AutoSwitchDecision {
+                              now: Date, targetMaxAge: TimeInterval? = nil, freshSince: Date? = nil,
+                              waitForUnread: Bool = false) -> AutoSwitchDecision {
+        func fresh(_ a: AccountSnapshot) -> Bool {
+            guard !a.stale, let fetched = a.reading?.fetchedAt else { return false }
+            return freshSince.map { fetched >= $0 } ?? true
+        }
         guard settings.tools.contains(snapshot.tool), case .signedIn(let login)? = snapshot.live, login.identity.isComplete,
-              let live = snapshot.accounts.first(where: \.isLive), !live.stale, let fetched = live.reading?.fetchedAt,
+              let live = snapshot.accounts.first(where: \.isLive), fresh(live), let fetched = live.reading?.fetchedAt,
               now.timeIntervalSince(fetched) <= maxAge, let liveUsed = used(live, settings) else { return .none }
         // Each account is full at its own cap, else the global threshold: the live one leaves at its cap, and a target
         // must sit the margin under its own.
         let threshold = settings.threshold(for: live.key)
         guard liveUsed >= threshold - margin else { return .none }
         let candidates = snapshot.accounts.filter { a in
-            guard !a.isLive, a.isSaved, a.flag == .ok, !a.stale, !excluded.contains(a.key.id), let reading = a.reading,
+            guard !a.isLive, a.isSaved, a.flag == .ok, fresh(a), !excluded.contains(a.key.id), let reading = a.reading,
                   let used = used(a, settings), used <= settings.threshold(for: a.key) - margin else { return false }
             return targetMaxAge.map { now.timeIntervalSince(reading.fetchedAt) <= $0 } ?? true
         }
+        // A possible target not read since launch or wake: early in a batch the live account comes first, after a wake
+        // the old numbers may have reset.
+        let unread = snapshot.accounts.contains { a in
+            !a.isLive && a.isSaved && a.flag == .ok && !excluded.contains(a.key.id) && (!fresh(a) || used(a, settings) == nil)
+        }
         guard let best = candidates.max(by: { rank($0, settings) < rank($1, settings) }) else {
             guard liveUsed >= threshold else { return .none }
-            // "No room" only once every possible target has been read: early in a batch, the live account comes first.
-            let unread = snapshot.accounts.contains { a in
-                !a.isLive && a.isSaved && a.flag == .ok && !excluded.contains(a.key.id) && (a.stale || used(a, settings) == nil)
-            }
             return unread ? .watch : .exhausted(nextReset: nextReset(live, settings))
         }
-        guard liveUsed >= threshold, lastLiveChange.map({ now.timeIntervalSince($0) >= cooldown }) ?? true else { return .watch }
+        guard liveUsed >= threshold, lastLiveChange.map({ now.timeIntervalSince($0) >= cooldown }) ?? true,
+              !(waitForUnread && unread) else { return .watch }
         return .switchTo(best.key)
     }
 
@@ -144,7 +153,7 @@ public enum AutoSwitchPolicy {
         windows(account, settings).map { Int($0.used.rounded()) }.max()
     }
 
-    /// Most room left on the tightest window, then on the 7-day one, then by email (lower wins on a tie).
+    /// Most room left before the account's own cap on its tightest window, then on the 7-day one, then by email.
     private struct Rank: Comparable {
         let room: Int, weekRoom: Int, label: String, id: String
         static func < (a: Rank, b: Rank) -> Bool {
@@ -154,7 +163,7 @@ public enum AutoSwitchPolicy {
 
     private static func rank(_ a: AccountSnapshot, _ settings: AutoSwitchSettings) -> Rank {
         let week = a.reading?.groups.first?.sevenDay.map { Int($0.remaining.rounded()) } ?? 100
-        return Rank(room: 100 - (used(a, settings) ?? 100), weekRoom: week, label: a.label.lowercased(), id: a.key.id)
+        return Rank(room: settings.threshold(for: a.key) - (used(a, settings) ?? 100), weekRoom: week, label: a.label.lowercased(), id: a.key.id)
     }
 
     /// When the live account's windows at the threshold reset; the latest of them, since all must clear.
@@ -187,6 +196,8 @@ public enum AutoSwitchPolicy {
     private var watching: [ToolContext: (id: String, task: Task<Void, Never>)] = [:]
     /// Profiles whose exhausted episode was already notified.
     private var notifiedExhausted: Set<ToolContext> = []
+    /// The last wake: readings fetched before it count as unread.
+    private var wokeAt: Date?
 
     /// A refused target is left out this long (not for a busy lock, which is retried).
     static let barTime: TimeInterval = 900
@@ -200,7 +211,17 @@ public enum AutoSwitchPolicy {
         self.now = now
         self.notify = notify
         poller.onReading = { [weak self] key in self?.readingArrived(key) }
+        // A switch held back while a batch read its targets is taken once the batch is done.
+        poller.onBatchEnd = { [weak self] in self?.reevaluateAll() }
     }
+
+    /// After sleep, nothing is decided on readings from before it.
+    public func didWake() {
+        wokeAt = now()
+    }
+
+    /// The profiles whose live account is being read again near the threshold.
+    public var watchedProfiles: [ToolContext] { Array(watching.keys) }
 
     // MARK: Settings
 
@@ -234,6 +255,7 @@ public enum AutoSwitchPolicy {
     public func setSkipped(_ accountID: String, in context: ToolContext, _ skipped: Bool) {
         let key = AutoSwitchSettings.skipKey(context, accountID)
         change { if skipped { $0.skipped.insert(key) } else { $0.skipped.remove(key) } }
+        if settings.tools.contains(context.tool) { Task { await evaluate(context.tool) } }
     }
 
     private func change(_ edit: (inout AutoSwitchSettings) -> Void) {
@@ -266,6 +288,7 @@ public enum AutoSwitchPolicy {
         defer { running.remove(tool) }
         repeat {
             again.remove(tool)
+            forgetRemovedProfiles(tool)
             for context in state.contexts(tool) { await evaluate(context) }
         } while again.contains(tool)
     }
@@ -274,14 +297,19 @@ public enum AutoSwitchPolicy {
         let snapshot = state.snapshot(context)
         let liveID: String? = if case .signedIn(let login)? = snapshot.live { login.identity.fileID } else { nil }
         noteLive(liveID, in: context)
-        guard settings.tools.contains(context.tool), commands.pending[context] == nil,
-              pausedOn[context] == nil, let liveID else { return stopWatching(context) }
+        guard settings.tools.contains(context.tool), pausedOn[context] == nil, let liveID else {
+            stopWatching(context)
+            clearExhausted(context)
+            return
+        }
+        guard commands.pending[context] == nil else { return }
         switch AutoSwitchPolicy.decide(snapshot, settings: settings, excluded: excluded(context, liveID: liveID),
-                                       lastLiveChange: lastChange[context], now: now()) {
+                                       lastLiveChange: lastChange[context], now: now(), freshSince: wokeAt,
+                                       waitForUnread: poller.isBatchRunning) {
         case .none:
             stopWatching(context)
-            notifiedExhausted.remove(context)
-            if case .exhausted? = state.autoStatus[context] { state.autoStatus[context] = nil }
+            // Only a fresh reading under the threshold ends an exhausted spell; a failed fetch doesn't.
+            if snapshot.accounts.first(where: \.isLive).map({ !$0.stale }) ?? true { clearExhausted(context) }
         case .watch:
             watch(context, liveID: liveID)
         case .exhausted(let reset):
@@ -297,27 +325,71 @@ public enum AutoSwitchPolicy {
     }
 
     /// Readies the target's own copy here (renewed when due, read through it), checks the decision again on fresh
-    /// readings, then switches, refused if the live login changed meanwhile (a manual or argus-cli switch).
+    /// readings and live logins, then switches, refused if the live login changed meanwhile (a manual or argus-cli
+    /// switch) or auto-switch no longer wants it once the tool's lock is held. Whatever stops it short, the live account
+    /// stays watched, so it is tried again at its next reading; a copy that can't be used is left out for a while.
     private func commit(_ target: AccountKey, in context: ToolContext, from liveID: String) async {
-        guard await poller.freshen(target, in: context) else { return bar(target.id, in: context) }
+        switch await poller.freshen(target, in: context) {
+        case .ready: break
+        case .notNow: return watch(context, liveID: liveID)
+        case .unusable:
+            bar(target.id, in: context)
+            again.insert(context.tool)   // the next best target, now
+            return
+        }
+        // Another profile may have signed in meanwhile: its live login is read again (local stores only).
+        await poller.rereadLive([context.tool])
         let snapshot = state.snapshot(context)
-        guard AutoSwitchPolicy.decide(snapshot, settings: settings, excluded: excluded(context, liveID: liveID), lastLiveChange: lastChange[context],
-                                      now: now(), targetMaxAge: AutoSwitchPolicy.maxAge) == .switchTo(target) else { return }
+        guard commands.pending[context] == nil, settings.tools.contains(context.tool),
+              AutoSwitchPolicy.decide(snapshot, settings: settings, excluded: excluded(context, liveID: liveID), lastLiveChange: lastChange[context],
+                                      now: now(), targetMaxAge: AutoSwitchPolicy.maxAge, freshSince: wokeAt) == .switchTo(target) else {
+            return watch(context, liveID: liveID)
+        }
         let from = snapshot.accounts.first(where: \.isLive)?.label ?? ""
         let to = snapshot.accounts.first { $0.key == target }?.label ?? ""
-        switch await commands.switchTo(target, in: context, automatic: true, expectingLive: liveID) {
+        let stillWanted: @Sendable () async -> Bool = { [weak self] in
+            await MainActor.run { self?.stillWants(target, in: context) ?? false }
+        }
+        switch await commands.switchTo(target, in: context, automatic: true, expectingLive: liveID, stillWanted: stillWanted) {
         case .switched:
             state.autoStatus[context] = .switched(from: from, to: to, at: now())
             notifiedExhausted.remove(context)
             notify("Auto-switched \(Self.named(context))", "From \(from) to \(to).")
         case .noOp:
             break
-        case .refused(let why):
-            if why != VaultError.busy(context.tool).reason { bar(target.id, in: context) }
+        case .refused:
+            // Locks, an unreadable login, a live change: all pass. The watch tries again at the next reading.
+            watch(context, liveID: liveID)
         case .failed(let why):
             pausedOn[context] = liveID
             state.autoStatus[context] = .paused(why)
             notify("Auto-switch paused for \(Self.named(context))", why)
+        }
+    }
+
+    /// Checked inside the tool's lock, just before writing: the owner may have turned the tool off or skipped the target
+    /// while the switch waited.
+    private func stillWants(_ target: AccountKey, in context: ToolContext) -> Bool {
+        settings.tools.contains(context.tool) && !settings.isSkipped(target.id, in: context) && pausedOn[context] == nil
+            && state.contexts(context.tool).contains(context)
+    }
+
+    private func clearExhausted(_ context: ToolContext) {
+        notifiedExhausted.remove(context)
+        if case .exhausted? = state.autoStatus[context] { state.autoStatus[context] = nil }
+    }
+
+    /// A removed profile's watch, bars and states go with it.
+    private func forgetRemovedProfiles(_ tool: Tool) {
+        let current = Set(state.contexts(tool))
+        for context in Set(watching.keys).union(lastLive.keys).union(state.autoStatus.keys) where context.tool == tool && !current.contains(context) {
+            stopWatching(context)
+            lastLive[context] = nil
+            lastChange[context] = nil
+            barred[context] = nil
+            pausedOn[context] = nil
+            notifiedExhausted.remove(context)
+            state.autoStatus[context] = nil
         }
     }
 
@@ -358,12 +430,12 @@ public enum AutoSwitchPolicy {
         stopWatching(context)
         let key = AccountKey(tool: context.tool, id: liveID)
         let gap: TimeInterval = context.tool == .claude ? 180 : 60
+        let sleeper = sleeper, now = now
         let task = Task { [weak self] in
             var wait = gap
             while !Task.isCancelled {
-                guard let self else { return }
                 do { try await sleeper.sleep(for: .seconds(wait)) } catch { return }
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, let self, state.contexts(context.tool).contains(context) else { return }
                 let deferral = await poller.refresh(key)
                 wait = deferral.map { max(1, $0.until.timeIntervalSince(now())) } ?? gap
             }

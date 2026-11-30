@@ -110,9 +110,11 @@ public enum PendingAction: Sendable, Equatable {
     /// Switches `context` to the account. The notice shows as soon as the switch settles; the live refresh, which a
     /// running batch can hold up, comes after. `automatic`: auto-switch's, refused unless `expectingLive` is still live;
     /// its notice says so, and a Codex app-server restart follows the setting and doesn't hold it up.
-    public func switchTo(_ key: AccountKey, in context: ToolContext, automatic: Bool = false, expectingLive: String? = nil) async -> SwitchOutcome {
+    public func switchTo(_ key: AccountKey, in context: ToolContext, automatic: Bool = false, expectingLive: String? = nil,
+                         stillWanted: (@Sendable () async -> Bool)? = nil) async -> SwitchOutcome {
         begin(.switching(key), in: context)
-        let outcome = await switcher.switchTo(key, in: context, alongside: state.contexts(key.tool), expectingLive: expectingLive)
+        let outcome = await switcher.switchTo(key, in: context, alongside: state.contexts(key.tool), expectingLive: expectingLive,
+                                              stillWanted: stillWanted)
         await poller.reloadVault()
         // Only this tool's stores changed; rereading another could wait behind that tool's own queued work.
         await poller.rereadLive([key.tool])
@@ -135,7 +137,7 @@ public enum PendingAction: Sendable, Equatable {
                 await restartCodexDaemon(after: text)
             } else if state.autoSwitch.restartCodex {
                 // Codex drains running turns first (up to minutes): auto-switch doesn't wait for it.
-                Task { await restartCodexDaemon(after: text) }
+                Task { await restartCodexDaemon(after: text, in: context) }
             } else {
                 show(text + " The Codex app-server still uses the previous account until it restarts.", offersRestart: true)
             }
@@ -179,14 +181,16 @@ public enum PendingAction: Sendable, Equatable {
 
     /// Restarts the running Codex app-server so it picks up the new login; `lead` is the switch notice it follows.
     /// A failure offers Restart again; a notice shown meanwhile is left in place.
-    public func restartCodexDaemon(after lead: String? = nil) async {
+    /// `context`: the Codex home to restart; by default the last switched one (what the notice's Restart means).
+    public func restartCodexDaemon(after lead: String? = nil, in context: ToolContext? = nil) async {
         guard let restartDaemon else { return }
+        let home = context ?? restartContext
         restartID += 1
         let id = restartID
         let prefix = lead.map { $0 + " " } ?? ""
         let pending = prefix + "Restarting the Codex app-server so open sessions move over; a running reply gets up to a minute to finish."
         show(pending)
-        let failure = await restartDaemon(restartContext)
+        let failure = await restartDaemon(home)
         guard id == restartID, notice == pending else { return }
         if let failure {
             show(prefix + "The Codex app-server didn't restart (\(failure)), so it still uses the previous account.", offersRestart: true, problem: true)

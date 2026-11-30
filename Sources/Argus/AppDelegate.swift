@@ -89,6 +89,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.commands = commands
         let autoSwitcher = AutoSwitcher(state: state, poller: poller, commands: commands, now: now, notify: SystemNotifications.post)
         self.autoSwitcher = autoSwitcher
+        // After sleep, readings from before it may be out of date (a window may have reset): none drives a switch.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { autoSwitcher.didWake() }
+        }
         let preferences = MenuBarPreferences(defaults: .standard)
         let loginItem = LoginItemController(service: SMAppServiceLoginItem())
         let updater = Updater()

@@ -134,6 +134,27 @@ fileprivate func key(_ tag: String) -> AccountKey { testKey(testLogin(.claude, t
         #expect(decide(snapshot(live: "a", [hot, account("c", reading(70, 10))]), capped) == .switchTo(key("c")))
     }
 
+    @Test func `REQ/F11-AC-11.c16 readings from before a wake count as unread, a batch still reading holds the switch, room is to each cap`() {
+        func decide(_ snapshot: ToolSnapshot, _ settings: AutoSwitchSettings = on(), freshSince: Date? = nil, waitForUnread: Bool = false) -> AutoSwitchDecision {
+            AutoSwitchPolicy.decide(snapshot, settings: settings, excluded: [], lastLiveChange: nil, now: t0 + 120, freshSince: freshSince,
+                                    waitForUnread: waitForUnread)
+        }
+        let hot = account("a", reading(99, 40, at: t0 + 60), live: true)
+        let target = account("b", reading(10, 10, at: t0))
+        // Woken at t0 + 30: the live reading after it counts, the target's before it doesn't, so nothing is "exhausted" yet.
+        #expect(decide(snapshot(live: "a", [hot, target])) == .switchTo(key("b")))
+        #expect(decide(snapshot(live: "a", [hot, target]), freshSince: t0 + 30) == .watch)
+        #expect(decide(snapshot(live: "a", [hot, target]), freshSince: t0 + 90) == .none)
+        // While the batch reads c, b isn't taken yet; once it's done, b is.
+        let unread = account("c", reading(5, 5), stale: true)
+        #expect(decide(snapshot(live: "a", [hot, target, unread]), waitForUnread: true) == .watch)
+        #expect(decide(snapshot(live: "a", [hot, target, unread])) == .switchTo(key("b")))
+        // Room is counted to each account's own cap: b has 68 to 98, c only 60 to its 80.
+        let roomy = [hot, account("b", reading(30, 30, at: t0 + 60)), account("c", reading(20, 20, at: t0 + 60))]
+        #expect(decide(snapshot(live: "a", roomy), on { $0.caps[AutoSwitchSettings.capKey(key("c"))] = 80 }) == .switchTo(key("b")))
+        #expect(decide(snapshot(live: "a", roomy)) == .switchTo(key("c")))
+    }
+
     @Test func `REQ/F11-AC-11.c7 settings and skips persist in the app's defaults, the threshold only as offered`() throws {
         let defaults = try #require(UserDefaults(suiteName: "argus-auto-\(UUID().uuidString)"))
         #expect(AutoSwitchSettings(defaults: defaults) == AutoSwitchSettings())
@@ -161,9 +182,10 @@ fileprivate func key(_ tag: String) -> AccountKey { testKey(testLogin(.claude, t
 
 // MARK: - The switcher end to end (Codex: its login is a file, so the switch is real)
 
-fileprivate func codexAuth(_ tag: String) -> String {
+/// `refresh`: another sign-in to the same account has its own refresh token.
+fileprivate func codexAuth(_ tag: String, refresh: String? = nil) -> String {
     let idToken = testJWT(["email": "\(tag)@example.com", "https://api.openai.com/auth": ["chatgpt_account_id": "acct-\(tag)", "chatgpt_plan_type": "plus"]])
-    return #"{"OPENAI_API_KEY":null,"auth_mode":"chatgpt","tokens":{"id_token":"\#(idToken)","access_token":"test-access-\#(tag)","refresh_token":"test-refresh-\#(tag)"},"last_refresh":"2026-10-16T10:00:00Z"}"#
+    return #"{"OPENAI_API_KEY":null,"auth_mode":"chatgpt","tokens":{"id_token":"\#(idToken)","access_token":"test-access-\#(tag)","refresh_token":"test-refresh-\#(refresh ?? tag)"},"last_refresh":"2026-10-16T10:00:00Z"}"#
 }
 
 /// Used % per account tag, answered by the stubbed Codex usage endpoint.
@@ -398,5 +420,59 @@ fileprivate final class NoteBox: @unchecked Sendable {
         #expect(noticed)
         rig.auto.setCap(rig.key("a"), nil)
         #expect(AutoSwitchSettings(defaults: rig.defaults).cap(rig.key("a")) == nil)
+    }
+
+    @Test func `REQ/F11-AC-11.c17 at the switch, an account live in another profile or a switch no longer wanted is refused`() async throws {
+        let rig = try AutoRig()
+        try await rig.seed(["a", "b", "c"], live: "a")
+        let work = rig.box.root.appending(path: "codex-work")
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        try Data(codexAuth("b").utf8).write(to: work.appending(path: "auth.json"))
+        _ = try await rig.state.addContext(.codex, path: work.path, name: "Work", home: rig.box.home, codexHome: rig.box.codexHome, vault: rig.vault)
+        let switcher = Switcher(env: rig.box.env, vault: rig.vault, processes: ProcessListing { [] })
+        let contexts = rig.state.contexts(.codex)
+        let auto = await switcher.switchTo(rig.key("b"), in: .default(.codex), alongside: contexts, expectingLive: rig.key("a").id)
+        #expect(auto == .refused("b@example.com is live in Work now, so auto-switch leaves it. Nothing was written."))
+        let manual = await switcher.switchTo(rig.key("b"), in: .default(.codex), alongside: contexts)
+        #expect({ if case .refused(let why) = manual { why.hasPrefix("b@example.com's saved login is the very one") } else { false } }())
+        let unwanted = await switcher.switchTo(rig.key("c"), in: .default(.codex), alongside: contexts, expectingLive: rig.key("a").id,
+                                               stillWanted: { false })
+        #expect(unwanted == .refused("Auto-switch no longer wants this switch. Nothing was written."))
+        #expect(rig.liveTag == "a")
+    }
+
+    @Test func `REQ/F11-AC-11.c18 a target is ready only once the vendor answered through this profile's own copy`() async throws {
+        let rig = try AutoRig()
+        try await rig.seed(["a", "b"], live: "a")
+        let work = rig.box.root.appending(path: "codex-work")
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        try Data(codexAuth("b", refresh: "b-work").utf8).write(to: work.appending(path: "auth.json"))
+        let context = try await rig.state.addContext(.codex, path: work.path, name: "Work", home: rig.box.home, codexHome: rig.box.codexHome, vault: rig.vault)
+        _ = try await rig.vault.save(await CodexTool(env: rig.box.env).scoped(to: context).readLive(), in: context)
+        try Data(codexAuth("a", refresh: "a-work").utf8).write(to: work.appending(path: "auth.json"))
+        await rig.poller.runBatch()
+        #expect(await rig.poller.freshen(rig.key("b"), in: .default(.codex)) == .ready)
+        // b was just read through the default list's copy; the gap holds a read through Work's, which proves nothing yet.
+        #expect(await rig.poller.freshen(rig.key("b"), in: context) == .notNow)
+        #expect(await rig.poller.freshen(rig.key("c"), in: context) == .unusable)
+    }
+
+    @Test func `REQ/F11-AC-11.c19 a removed profile's watch stops`() async throws {
+        let rig = try AutoRig()
+        try await rig.seed(["a", "b"], live: "a")
+        let work = rig.box.root.appending(path: "codex-work")
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        try Data(codexAuth("b", refresh: "b-work").utf8).write(to: work.appending(path: "auth.json"))
+        let context = try await rig.state.addContext(.codex, path: work.path, name: "Work", home: rig.box.home, codexHome: rig.box.codexHome, vault: rig.vault)
+        _ = try await rig.vault.save(await CodexTool(env: rig.box.env).scoped(to: context).readLive(), in: context)
+        try Data(codexAuth("c", refresh: "c-work").utf8).write(to: work.appending(path: "auth.json"))
+        rig.usage["c"] = (92, 40)
+        rig.auto.setEnabled(.codex, true)
+        await rig.poller.runBatch()
+        let watched = await until { rig.auto.watchedProfiles.contains(context) }
+        #expect(watched)
+        try await rig.state.removeContext(context, vault: rig.vault)
+        await rig.auto.evaluate(.codex)
+        #expect(!rig.auto.watchedProfiles.contains(context))
     }
 }

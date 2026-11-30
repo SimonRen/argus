@@ -59,6 +59,13 @@ public struct TaskSleeper: Sleeper {
     private var flaggedPayload: [AccountKey: String] = [:]
     /// Called after each reading arrives (auto-switch); it must not wait on the fetch that delivered it.
     public var onReading: ((AccountKey) -> Void)?
+    /// Called when an interval batch is done.
+    public var onBatchEnd: (() -> Void)?
+    /// An interval batch is reading.
+    public var isBatchRunning: Bool { batch != nil }
+    /// Per profile and account: the digest of the saved copy a reading last came through, so an automatic switch only
+    /// writes a copy the vendor answered for.
+    private var answeredCopy: [String: String] = [:]
     /// Per Claude context id: the previous interval batch's live read (Keychain bytes, `oauthAccount` bytes).
     private var claudeBaseline: [String: (bytes: Data, account: Data?)] = [:]
 
@@ -160,6 +167,7 @@ public struct TaskSleeper: Sleeper {
         batch = task
         await task.value
         batch = nil
+        onBatchEnd?()
     }
 
     /// One context's signed-in live login, with the reader it came from.
@@ -383,23 +391,40 @@ public struct TaskSleeper: Sleeper {
                 result = await paced(key.tool) { await self.fetcher.fetch(key.tool, accountKey: key.id, accessToken: fresh, accountID: accountID) }
             }
         }
+        if case .reading = result { answeredCopy[Self.copyKey(key, list)] = sha256Hex(Data(envelope.payload.utf8)) }
         apply(result, to: key)
     }
 
+    private static func copyKey(_ key: AccountKey, _ list: ToolContext) -> String { "\(list.id)|\(key.id)" }
+
+    public enum Freshened: Sendable, Equatable {
+        /// This profile's copy, as it is now, was answered by the vendor and its reading is current.
+        case ready
+        /// Not yet: a transient failure, a busy lock, or the account's gap held the read through this copy.
+        case notNow
+        /// The copy is gone, incomplete, or the vendor refused it.
+        case unusable
+    }
+
     /// Readies `list`'s own saved copy of `key` for an automatic switch: renewed when its token is due (flagged when the
-    /// vendor refuses it), then read through it unless its minimum gap or a backoff holds. -> false when that copy can't
-    /// be used now. Unlike a refresh, never reads through another profile's copy.
-    public func freshen(_ key: AccountKey, in list: ToolContext) async -> Bool {
-        guard case .valid(var envelope)? = await vault.entry(list, id: key.id), envelope.identity.isComplete else { return false }
+    /// vendor refuses it), then read through it unless its minimum gap or a backoff holds. Ready only once a reading came
+    /// through this very copy: a fetch it joined, or one through another profile's copy, proves nothing about it.
+    public func freshen(_ key: AccountKey, in list: ToolContext) async -> Freshened {
+        guard case .valid(var envelope)? = await vault.entry(list, id: key.id), envelope.identity.isComplete else { return .unusable }
         if let renewer {
             var tokens = envelope.payloadBytes.flatMap { tokenSet(key.tool, bytes: $0) }
             if tokens?.accessToken == nil || (tokens?.accessTokenExpiry ?? .distantFuture) < now().addingTimeInterval(300) {
-                guard await renew(key, list, .nearExpiry(accessToken: tokens?.accessToken ?? ""), renewer, &envelope, &tokens) else { return false }
+                guard await renew(key, list, .nearExpiry(accessToken: tokens?.accessToken ?? ""), renewer, &envelope, &tokens) else {
+                    return state.status[key]?.flag ?? .ok == .ok ? .notNow : .unusable
+                }
             }
         }
         let copy = envelope
         await fetchOnce(key) { await self.fetchSaved(key, copy, in: list) }
-        return state.status[key]?.flag ?? .ok == .ok
+        guard state.status[key]?.flag ?? .ok == .ok else { return .unusable }
+        guard case .valid(let current)? = await vault.entry(list, id: key.id),
+              answeredCopy[Self.copyKey(key, list)] == sha256Hex(Data(current.payload.utf8)) else { return .notNow }
+        return .ready
     }
 
     /// Renews `key`'s copy in `list` and reloads it. -> whether to go on and fetch.
