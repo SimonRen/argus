@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-11-30
+
 ### Added
 
 - Auto-switch caps per account: from an account's ••• menu in the manager, choose when that subscription counts as full (80, 90, 95 or 98 %), overriding the global "Switch at" for it in every profile. Accounts without one follow Settings.
