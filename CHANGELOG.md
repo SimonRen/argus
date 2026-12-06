@@ -6,6 +6,10 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+### Fixed
+
+- The menu bar's numbers sit at the vertical centre of the bar instead of slightly above it.
+
 ## [0.10.1] - 2026-12-06
 
 ### Changed

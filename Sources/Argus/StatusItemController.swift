@@ -205,7 +205,7 @@ struct PopoverWarmup {
                     path.stroke()
                     let letter = NSAttributedString(string: segment.letter, attributes: [.font: letterFont, .foregroundColor: label])
                     let size = letter.size()
-                    letter.draw(at: NSPoint(x: x + (mark - size.width) / 2, y: (height - size.height) / 2))
+                    letter.draw(at: NSPoint(x: x + (mark - size.width) / 2, y: capCentred(letterFont, in: height)))
                 }
                 x += markWidth + gap
                 // One row centred in the button, or 5 h over 7 d, each right-aligned and centred in its half.
@@ -213,8 +213,7 @@ struct PopoverWarmup {
                 for (value, bottom, rowHeight) in rows {
                     let font = segment.fiveHour == nil ? valueFont : stackedFont
                     let text = NSAttributedString(string: value.text, attributes: [.font: font, .foregroundColor: value.severity == .low ? low : label])
-                    let size = text.size()
-                    text.draw(at: NSPoint(x: x + valueWidth - size.width, y: bottom + (rowHeight - size.height) / 2))
+                    text.draw(at: NSPoint(x: x + valueWidth - text.size().width, y: bottom + capCentred(font, in: rowHeight)))
                 }
                 x += valueWidth + spacing
             }
@@ -222,6 +221,12 @@ struct PopoverWarmup {
         }
         image.isTemplate = false
         return image
+    }
+
+    /// The draw origin that centres digits and capitals by their cap height: centring the line box sits them high, since
+    /// it keeps room below the baseline for descenders they don't have. The origin is the descender below the baseline.
+    private static func capCentred(_ font: NSFont, in rowHeight: CGFloat) -> CGFloat {
+        (rowHeight - font.capHeight) / 2 + font.descender
     }
 
     private static func width(_ text: String, _ font: NSFont = valueFont) -> CGFloat {

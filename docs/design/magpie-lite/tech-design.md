@@ -354,6 +354,7 @@ Binds: ADR-0003, ADR-0005, ADR-0006, ADR-0007
 - **Context** — one folder a tool runs from, named by its variable's exact value (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`); the default is the variable unset. Accounts are shared by every context (ADR-0004). _Avoid_: profile, environment, workspace.
 
 ## Changelog
+- 2026-12-06 — Menubar values and the letter mark are centred by cap height, not by line box, which sat digits high (FR-05.5).
 - 2026-12-06 — **Tighter menubar (owner request)**: values drop the % (the spoken label keeps "NN% used"), and an added context's name is no longer drawn, only spoken (AC-5, FR-09.6).
 - 2026-11-30 — **Auto-switch hardening (review)**: readings from before a wake count as unread; a batch still reading holds the switch; a target is ready only once the vendor answered through this profile's own copy; inside the lock the switch re-checks the setting, skips, the profile and the target being live elsewhere; transient failures keep watching instead of barring for 15 minutes; a removed profile's watch stops; room is ranked to each account's cap; the automatic Codex restart targets the switched profile (FR-11, ADR-0007).
 - 2026-11-30 — **Per-account auto-switch caps (owner request)**: a saved account can carry its own cap, which wins over the global one; 80 % joins the offered values (FR-11.9, FR-11.8).
