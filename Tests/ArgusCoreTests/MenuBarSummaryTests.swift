@@ -28,9 +28,9 @@ fileprivate func value(_ text: String, _ low: Bool = false) -> MenuBarValue { Me
                          snapshot(.codex, groups: [group("", 80, 71)])]
         let summary = MenuBarSummary.build(snapshots) { _ in true }
         #expect(summary.segments == [
-            MenuBarSegment(tool: .claude, letter: "C", sevenDay: value("60%")),
-            MenuBarSegment(tool: .codex, letter: "X", sevenDay: value("29%")),
-            MenuBarSegment(tool: .agy, letter: "G", sevenDay: value("10%")),
+            MenuBarSegment(tool: .claude, letter: "C", sevenDay: value("60")),
+            MenuBarSegment(tool: .codex, letter: "X", sevenDay: value("29")),
+            MenuBarSegment(tool: .agy, letter: "G", sevenDay: value("10")),
         ])
     }
 
@@ -48,25 +48,25 @@ fileprivate func value(_ text: String, _ low: Bool = false) -> MenuBarValue { Me
 
     @Test func `REQ/F05-AC-5.c2 with Show 5h in menubar off the menubar shows only the 7 d, the highest used across the live account's groups, agy's Claude and GPT group left out`() {
         let agy = MenuBarSummary.build([snapshot(.agy, groups: [group("Gemini", 45, 90), group("Gemini Pro", 60, 95), group("Claude and GPT", 0, 0)])]) { _ in true }
-        #expect(agy.segments.first?.sevenDay == value("10%"))
+        #expect(agy.segments.first?.sevenDay == value("10"))
         let claude = MenuBarSummary.build([snapshot(.claude, groups: [group("All models", 62, 40), group("Fable", nil, 28)])]) { _ in true }
-        #expect(claude.segments.first?.sevenDay == value("72%"))
+        #expect(claude.segments.first?.sevenDay == value("72"))
         let fiveHourOnly = MenuBarSummary.build([snapshot(.codex, groups: [group("", 54, nil)])]) { _ in true }
         #expect(fiveHourOnly.segments.first?.sevenDay == value("—"))
     }
 
     @Test func `REQ/F05-AC-5.c2 a context with Show 5h in menubar on shows its 5 h over its 7 d, each the highest used across the groups`() {
         let claude = MenuBarSummary.build([snapshot(.claude, groups: [group("All models", 62, 40), group("Fable", nil, 28)])], fiveHour: { _ in true }) { _ in true }
-        #expect(claude.segments.first?.fiveHour == value("38%") && claude.segments.first?.sevenDay == value("72%"))
+        #expect(claude.segments.first?.fiveHour == value("38") && claude.segments.first?.sevenDay == value("72"))
         let agy = MenuBarSummary.build([snapshot(.agy, groups: [group("Gemini", 45, 90), group("Gemini Pro", 10, 95), group("Claude and GPT", 0, 0)])], fiveHour: { _ in true }) { _ in true }
-        #expect(agy.segments.first?.fiveHour == value("90%", true))
+        #expect(agy.segments.first?.fiveHour == value("90", true))
         let weeklyOnly = MenuBarSummary.build([snapshot(.codex, groups: [group("", nil, 54)])], fiveHour: { _ in true }) { _ in true }
         #expect(weeklyOnly.segments.first?.fiveHour == value("—"))
         let unread = MenuBarSummary.build([snapshot(.codex, groups: nil)], fiveHour: { _ in true }) { _ in true }
         #expect(unread.segments.first?.fiveHour == value("—"))
         let mixed = MenuBarSummary.build([snapshot(.claude, groups: [group("", 62, 40)]), snapshot(.codex, groups: [group("", 80, 71)])],
                                          fiveHour: { $0.tool == .codex }) { _ in true }
-        #expect(mixed.segments.map(\.fiveHour) == [nil, value("20%")])
+        #expect(mixed.segments.map(\.fiveHour) == [nil, value("20")])
         let off = MenuBarSummary.build([snapshot(.claude, groups: [group("All models", 62, 40)])]) { _ in true }
         #expect(off.segments.first?.fiveHour == nil)
     }
@@ -85,7 +85,7 @@ fileprivate func value(_ text: String, _ low: Bool = false) -> MenuBarValue { Me
 
     @Test func `REQ/F05-AC-5.c2 values round to whole percents`() {
         let summary = MenuBarSummary.build([snapshot(.agy, groups: [group("G", 95.45545, 14.5)])]) { _ in true }
-        #expect(summary.segments.first?.sevenDay.text == "86%")
+        #expect(summary.segments.first?.sevenDay.text == "86")
     }
 
     // MARK: F05-AC-5.c3
@@ -105,7 +105,7 @@ fileprivate func value(_ text: String, _ low: Bool = false) -> MenuBarValue { Me
         let fresh = MenuBarSummary.build([snapshot(.claude, groups: [group("", 10, 50)]), snapshot(.codex, groups: [group("", 80, 71)])]) { _ in true }
         #expect(stale == fresh)
         let low = MenuBarSummary.build([snapshot(.claude, groups: [group("", 50, 10)], stale: true)]) { _ in true }
-        #expect(low.segments.first?.sevenDay == value("90%", true))
+        #expect(low.segments.first?.sevenDay == value("90", true))
     }
 
     // MARK: F05-AC-5.c5

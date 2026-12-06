@@ -164,10 +164,6 @@ struct PopoverWarmup {
     /// The 5 h over 7 d rows: two lines fit the 22 pt button.
     private static let stackedFont = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold)
     private static let letterFont = NSFont.systemFont(ofSize: 8.5, weight: .heavy)
-    /// An added context's name between the mark and the value, in capitals as on its chip. It sets itself apart by size
-    /// and weight, not a dimmer colour: this image isn't a template, so a translucent grey gets no vibrancy and fades
-    /// into the wallpaper behind the menu bar.
-    private static let contextFont = NSFont.systemFont(ofSize: 10, weight: .semibold)
 
     /// A white-silhouette tool icon filled with `color`.
     private static func tinted(_ glyph: NSImage, _ color: NSColor) -> NSImage {
@@ -194,17 +190,11 @@ struct PopoverWarmup {
             segment.fiveHour.map { max(width($0.text, stackedFont), width(segment.sevenDay.text, stackedFont)) } ?? width(segment.sevenDay.text)
         }
         let glyphs = summary.segments.map { ToolIcon.glyph($0.tool).map { tinted($0, label) } }
-        let names = summary.segments.map { $0.context.map { NSAttributedString(string: $0.uppercased(), attributes: [.font: contextFont, .foregroundColor: label]) } }
-        // A name sits 3 pt after the mark and, with `gap`, 3 pt before the value.
-        let marks = zip(glyphs, names).map { ($0 == nil ? mark : iconMark) + ($1.map { ceil($0.size().width) + 5 } ?? 0) }
+        let marks = glyphs.map { $0 == nil ? mark : iconMark }
         let total = padding * 2 + zip(marks, widths).reduce(0) { $0 + $1.0 + gap + $1.1 } + spacing * CGFloat(max(0, widths.count - 1))
         let image = NSImage(size: NSSize(width: ceil(total), height: height), flipped: false) { _ in
             var x = padding
-            for ((((segment, valueWidth), glyph), markWidth), name) in zip(zip(zip(zip(summary.segments, widths), glyphs), marks), names) {
-                if let name {
-                    let size = name.size()
-                    name.draw(at: NSPoint(x: x + markWidth - 2 - size.width, y: (height - size.height) / 2))
-                }
+            for (((segment, valueWidth), glyph), markWidth) in zip(zip(zip(summary.segments, widths), glyphs), marks) {
                 if let glyph {
                     glyph.draw(in: NSRect(x: x, y: (height - iconMark) / 2, width: iconMark, height: iconMark))
                 } else {

@@ -4,7 +4,7 @@ import Observation
 public enum Severity: Sendable, Equatable { case normal, low }
 
 public struct MenuBarValue: Sendable, Equatable {
-    /// The share used, "38%", or "—".
+    /// The share used, "38" (the menu bar drops the %), or "—".
     public let text: String
     /// Low when the shown integer is over 85; "—" is normal.
     public let severity: Severity
@@ -22,14 +22,14 @@ public struct MenuBarValue: Sendable, Equatable {
             return
         }
         let used = Int((100 - remaining).rounded())
-        self.init(text: "\(used)%", severity: used > 85 ? .low : .normal)
+        self.init(text: "\(used)", severity: used > 85 ? .low : .normal)
     }
 }
 
 public struct MenuBarSegment: Sendable, Equatable {
     public let tool: Tool
     public let letter: String
-    /// An added context's name, drawn beside the tool's mark; nil for the default.
+    /// An added context's name, spoken in the accessibility label (not drawn); nil for the default.
     public let context: String?
     /// Drawn over the 7 d value when the context's Show 5h in menubar is on; nil when it is off.
     public let fiveHour: MenuBarValue?
@@ -53,7 +53,7 @@ public struct MenuBarSummary: Sendable, Equatable {
 
     public var accessibilityLabel: String {
         guard !segments.isEmpty else { return "Argus" }
-        func spoken(_ value: MenuBarValue) -> String { value == .missing ? value.text : "\(value.text) used" }
+        func spoken(_ value: MenuBarValue) -> String { value == .missing ? value.text : "\(value.text)% used" }
         return segments.map { segment in
             let five = segment.fiveHour.map { "5 h \(spoken($0)), " } ?? ""
             return "\(segment.tool.displayName)\(segment.context.map { " (\($0))" } ?? "") \(five)7 d \(spoken(segment.sevenDay))"
