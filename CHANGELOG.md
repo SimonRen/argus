@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-06
+
 ### Changed
 
 - The menu bar shows values without the % sign, and no longer draws a profile's name beside its value.
