@@ -6,6 +6,10 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+### Changed
+
+- The menu bar counts only the account-wide 5h and 7d windows, as auto-switch does, unless Also per-model weekly limits is on; Claude's Fable 7d no longer sets the menu bar value.
+
 ## [0.10.2] - 2026-12-06
 
 ### Fixed

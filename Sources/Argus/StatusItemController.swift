@@ -144,7 +144,8 @@ struct PopoverWarmup {
     /// Draws the current summary and re-arms observation of everything it read.
     private func render() {
         let summary = redraws.track {
-            MenuBarSummary.build(Tool.allCases.flatMap(state.contexts).map(state.snapshot), fiveHour: preferences.showsFiveHour, isShown: preferences.isShown)
+            MenuBarSummary.build(Tool.allCases.flatMap(state.contexts).map(state.snapshot), fiveHour: preferences.showsFiveHour,
+                               modelWindows: state.autoSwitch.modelWindows, isShown: preferences.isShown)
         } onChange: { [weak self] in
             self?.render()
         }

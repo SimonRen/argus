@@ -55,6 +55,12 @@ fileprivate func value(_ text: String, _ low: Bool = false) -> MenuBarValue { Me
         #expect(fiveHourOnly.segments.first?.sevenDay == value("—"))
     }
 
+    @Test func `REQ/F05-AC-5.c2 with per-model weekly limits off only the account-wide group counts`() {
+        let claude = MenuBarSummary.build([snapshot(.claude, groups: [group("All models", 94, 71), group("Fable", nil, 56)])],
+                                          fiveHour: { _ in true }, modelWindows: false) { _ in true }
+        #expect(claude.segments.first?.fiveHour == value("6") && claude.segments.first?.sevenDay == value("29"))
+    }
+
     @Test func `REQ/F05-AC-5.c2 a context with Show 5h in menubar on shows its 5 h over its 7 d, each the highest used across the groups`() {
         let claude = MenuBarSummary.build([snapshot(.claude, groups: [group("All models", 62, 40), group("Fable", nil, 28)])], fiveHour: { _ in true }) { _ in true }
         #expect(claude.segments.first?.fiveHour == value("38") && claude.segments.first?.sevenDay == value("72"))

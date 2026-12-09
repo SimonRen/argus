@@ -45,7 +45,8 @@ public struct MenuBarSegment: Sendable, Equatable {
 }
 
 /// What the status item shows: per shown context with a live login, in tool order, the live account's 7 d used, the
-/// highest across its groups, with its 5 h used above it for a context where `fiveHour` holds.
+/// highest across its groups, with its 5 h used above it for a context where `fiveHour` holds. Without `modelWindows` only
+/// the first (account-wide) group counts, as in auto-switch.
 public struct MenuBarSummary: Sendable, Equatable {
     public let segments: [MenuBarSegment]
 
@@ -60,12 +61,14 @@ public struct MenuBarSummary: Sendable, Equatable {
         }.joined(separator: "; ")
     }
 
-    public static func build(_ snapshots: [ToolSnapshot], fiveHour: (ToolContext) -> Bool = { _ in false }, isShown: (ToolContext) -> Bool) -> MenuBarSummary {
+    public static func build(_ snapshots: [ToolSnapshot], fiveHour: (ToolContext) -> Bool = { _ in false }, modelWindows: Bool = true,
+                             isShown: (ToolContext) -> Bool) -> MenuBarSummary {
         let ordered = Tool.allCases.flatMap { tool in snapshots.filter { $0.tool == tool } }
         let segments = ordered.compactMap { snapshot -> MenuBarSegment? in
             guard isShown(snapshot.context), case .signedIn? = snapshot.live else { return nil }
             let live = snapshot.hidingMinorGroups.accounts.first(where: \.isLive)
-            let groups = live?.reading?.groups ?? []
+            let all = live?.reading?.groups ?? []
+            let groups = modelWindows ? all : Array(all.prefix(1))
             return MenuBarSegment(tool: snapshot.tool, letter: snapshot.tool.letter, context: snapshot.context.isDefault ? nil : snapshot.context.name,
                                   fiveHour: fiveHour(snapshot.context) ? MenuBarValue(remaining: groups.compactMap { $0.fiveHour?.remaining }.min()) : nil,
                                   sevenDay: MenuBarValue(remaining: groups.compactMap { $0.sevenDay?.remaining }.min()))
