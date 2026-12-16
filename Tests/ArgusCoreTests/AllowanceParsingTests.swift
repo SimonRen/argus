@@ -152,8 +152,9 @@ fileprivate func fetcher(_ stub: TestHTTPStub, timeout: TimeInterval = HTTPClien
         let long = String(repeating: "e", count: 500)
         let replies: [(TestHTTPStub.Reply, FetchResult)] = [
             (.json(401, "{}"), .unauthorized),
-            (.json(429, "{}", headers: ["Retry-After": "120"]), .rateLimited(retryAfter: 120)),
-            (.json(429, "{}"), .rateLimited(retryAfter: nil)),
+            (.json(429, "{}", headers: ["Retry-After": "120"]), .rateLimited(retryAfter: 120, message: nil)),
+            (.json(429, "{}"), .rateLimited(retryAfter: nil, message: nil)),
+            (.json(429, #"{"error":{"type":"rate_limit_error","message":"slow down"}}"#), .rateLimited(retryAfter: nil, message: "slow down")),
             (.json(403, long), .failed("HTTP 403")),
             (.json(403, #"{"message":"\#(long)"}"#), .failed("HTTP 403: " + String(long.prefix(160)))),
             (.json(200, "not json"), .failed("unexpected response")),
@@ -243,7 +244,8 @@ fileprivate func fetcher(_ stub: TestHTTPStub, timeout: TimeInterval = HTTPClien
         #expect(RateLimitPolicy.nextDelay(strike: 1, retryAfter: 600) == 600)
         #expect(RateLimitPolicy.nextDelay(strike: 1, retryAfter: 2426) == 3326)
         #expect(RateLimitPolicy.nextDelay(strike: 1, retryAfter: 4000) == 4500)
-        #expect((1...7).map { RateLimitPolicy.nextDelay(strike: $0, retryAfter: nil) } == [300, 300, 300, 300, 480, 600, 600])
+        #expect((1...7).map { RateLimitPolicy.nextDelay(strike: $0, retryAfter: nil) } == [300, 300, 300, 300, 480, 960, 1920])
+        #expect(RateLimitPolicy.nextDelay(strike: 8, retryAfter: nil) == 3600 && RateLimitPolicy.nextDelay(strike: 20, retryAfter: nil) == 3600)
         #expect(RateLimitPolicy.nextDelay(strike: 1, retryAfter: 0) == 300)
     }
 }

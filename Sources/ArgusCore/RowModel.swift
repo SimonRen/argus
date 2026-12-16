@@ -280,7 +280,10 @@ public enum PopoverText {
 
     /// Why an account's reading is stale or missing: its stale / not-fetched badge's tooltip.
     public static func problem(tool: Tool, error: String?, retryAt: Date?, now: Date, timeZone: TimeZone) -> String {
-        if let retryAt, retryAt > now { return "Rate limited by \(vendor(tool)). Next try at \(clock(retryAt, timeZone))." }
+        if let retryAt, retryAt > now {
+            let detail = error.flatMap { $0 == "rate limited" ? nil : ": \($0)" } ?? ""
+            return "Rate limited by \(vendor(tool))\(detail). Next try at \(clock(retryAt, timeZone))."
+        }
         if let error { return "Couldn't refresh: \(error)." }
         return "Not refreshed this time."
     }

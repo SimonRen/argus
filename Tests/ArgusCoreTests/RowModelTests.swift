@@ -144,6 +144,7 @@ fileprivate func card(_ s: ToolSnapshot, expanded: Bool = false) -> ToolCard {
         let utc = TimeZone(identifier: "UTC")!
         let at = Date(timeIntervalSince1970: 1_789_999_200)   // 14:00 UTC
         #expect(PopoverText.problem(tool: .claude, error: "rate limited", retryAt: at, now: at - 600, timeZone: utc) == "Rate limited by Claude. Next try at 14:00.")
+        #expect(PopoverText.problem(tool: .claude, error: "slow down", retryAt: at, now: at - 600, timeZone: utc) == "Rate limited by Claude: slow down. Next try at 14:00.")
         #expect(PopoverText.problem(tool: .claude, error: "rate limited", retryAt: at, now: at + 1, timeZone: utc) == "Couldn't refresh: rate limited.")
         #expect(PopoverText.problem(tool: .codex, error: "HTTP 503: busy", retryAt: nil, now: at, timeZone: utc) == "Couldn't refresh: HTTP 503: busy.")
         #expect(PopoverText.problem(tool: .agy, error: nil, retryAt: nil, now: at, timeZone: utc) == "Not refreshed this time.")

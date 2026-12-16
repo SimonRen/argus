@@ -6,6 +6,14 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+### Changed
+
+- An account that keeps getting rate-limited is retried less and less often, down to once an hour, instead of every 10 minutes; the stale tooltip shows the vendor's message when the rate limit came with one.
+
+### Fixed
+
+- In Manage accounts, a row's "updated … ago" moves under its chips when they don't fit, instead of overlapping the 5-hour column and hiding its tooltip.
+
 ## [0.10.3] - 2026-12-09
 
 ### Changed

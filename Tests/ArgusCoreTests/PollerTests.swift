@@ -90,7 +90,7 @@ fileprivate final class Concurrency: @unchecked Sendable {
         #expect(rig.count("b") == 3 && rig.state.rateLimitedUntil[testKey(b)] == nil && rig.state.status[testKey(b)]?.stale == false)
     }
 
-    @Test func `REQ/F04-AC-4.c5 Retry-After sets the skip, then the curve takes over up to 600 s`() async throws {
+    @Test func `REQ/F04-AC-4.c5 Retry-After sets the skip, then the curve takes over up to an hour`() async throws {
         let replies = ReplyScript([.json(429, "{}", headers: ["Retry-After": "120"])] + Array(repeating: .json(429, "{}"), count: 8))
         let rig = try PollerRig(live: [.codex: [.signedIn(testLogin(.codex, "a"))]]) { _ in replies.next() }
         await rig.poller.runBatch()
@@ -102,7 +102,7 @@ fileprivate final class Concurrency: @unchecked Sendable {
             await rig.poller.runBatch()
             delays.append(rig.state.rateLimitedUntil[key]!.timeIntervalSince(rig.clock.now))
         }
-        #expect(delays == [300, 300, 300, 480, 600, 600, 600])
+        #expect(delays == [300, 300, 300, 480, 960, 1920, 3600])
     }
 
     @Test func `a backoff survives a restart and still holds the account`() async throws {

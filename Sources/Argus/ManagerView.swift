@@ -432,19 +432,10 @@ private struct ManagerRowView: View {
         HStack(alignment: .center, spacing: Columns.gap) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(row.email).font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.tail)
-                HStack(spacing: 6) {
-                    if let plan = row.plan, !plan.isEmpty { Chip(text: plan, theme: t) }
-                    if !row.isSaved { Chip(text: "Not saved", theme: t) }
-                    if autoSkipped { Chip(text: "Skipped by auto-switch", theme: t) }
-                    if let autoCap { Chip(text: "Auto-switch at \(autoCap)%", theme: t) }
-                    let problem = PopoverText.problem(tool: tool, error: row.error, retryAt: row.retryAt, now: .now, timeZone: .current)
-                    ForEach(Array(row.badges.enumerated()), id: \.offset) { item in
-                        if case .stale(let age) = item.element {
-                            Text("updated \(age)").font(.system(size: 11)).foregroundStyle(t.ter).fixedSize().help(problem)
-                        } else {
-                            BadgeView(badge: item.element, theme: t, help: item.element.isFetchProblem ? problem : nil)
-                        }
-                    }
+                // Badges beside the chips, or under them when they don't fit.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) { chips(t); badges(t) }
+                    VStack(alignment: .leading, spacing: 4) { HStack(spacing: 6) { chips(t) }; HStack(spacing: 6) { badges(t) } }
                 }
             }
             .frame(width: columns.account, alignment: .leading)
@@ -463,6 +454,24 @@ private struct ManagerRowView: View {
         .padding(.horizontal, Columns.inset).frame(minHeight: 72)
         .background(row.isLive ? t.liveRow : .clear)
         .overlay(alignment: .top) { t.hair.frame(height: 1) }
+    }
+
+    @ViewBuilder private func chips(_ t: Theme) -> some View {
+        if let plan = row.plan, !plan.isEmpty { Chip(text: plan, theme: t) }
+        if !row.isSaved { Chip(text: "Not saved", theme: t) }
+        if autoSkipped { Chip(text: "Skipped by auto-switch", theme: t) }
+        if let autoCap { Chip(text: "Auto-switch at \(autoCap)%", theme: t) }
+    }
+
+    @ViewBuilder private func badges(_ t: Theme) -> some View {
+        let problem = PopoverText.problem(tool: tool, error: row.error, retryAt: row.retryAt, now: .now, timeZone: .current)
+        ForEach(Array(row.badges.enumerated()), id: \.offset) { item in
+            if case .stale(let age) = item.element {
+                Text("updated \(age)").font(.system(size: 11)).foregroundStyle(t.ter).fixedSize().help(problem)
+            } else {
+                BadgeView(badge: item.element, theme: t, help: item.element.isFetchProblem ? problem : nil)
+            }
+        }
     }
 
     @ViewBuilder private func actions(_ t: Theme) -> some View {

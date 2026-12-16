@@ -183,8 +183,8 @@ public enum FetchResult: Sendable, Equatable {
     case reading(AllowanceReading)
     /// HTTP 401.
     case unauthorized
-    /// HTTP 429, integer Retry-After seconds when present.
-    case rateLimited(retryAfter: TimeInterval?)
+    /// HTTP 429, integer Retry-After seconds and the vendor's message when present.
+    case rateLimited(retryAfter: TimeInterval?, message: String?)
     /// Timeout, network, 5xx, other non-200, parse error.
     case failed(String)
 }
@@ -271,15 +271,20 @@ public actor AllowanceFetcher {
             guard let reading = try? parse(body) else { return .failed("unexpected response") }
             return .reading(reading)
         case .response(401, _, _): return .unauthorized
-        case .response(429, let headers, _):
+        case .response(429, let headers, let body):
             let value = headers.first { $0.key.lowercased() == "retry-after" }?.value
-            return .rateLimited(retryAfter: value.flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }.map(TimeInterval.init))
+            return .rateLimited(retryAfter: value.flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }.map(TimeInterval.init),
+                                message: Self.vendorMessage(body))
         case .response(let status, _, let body):
-            // Only the vendor's own message, never raw body bytes, which could echo a header or token.
-            let object = jsonObject(body)
-            let message = ((object?["error"] as? [String: Any])?["message"] as? String) ?? (object?["message"] as? String) ?? (object?["error"] as? String)
-            return .failed(message.map { "HTTP \(status): \($0.prefix(160))" } ?? "HTTP \(status)")
+            return .failed(Self.vendorMessage(body).map { "HTTP \(status): \($0)" } ?? "HTTP \(status)")
         }
+    }
+
+    /// Only the vendor's own message, never raw body bytes, which could echo a header or token.
+    private static func vendorMessage(_ body: Data) -> String? {
+        let object = jsonObject(body)
+        let message = ((object?["error"] as? [String: Any])?["message"] as? String) ?? (object?["message"] as? String) ?? (object?["error"] as? String)
+        return message.map { String($0.prefix(160)) }
     }
 }
 
@@ -287,10 +292,11 @@ public enum RateLimitPolicy {
     /// The wait after an account's `strike`-th consecutive 429, as measured on Claude's usage endpoint
     /// (refs/claude-swap usage_store.py): a Retry-After over 600 s gets a 900 s margin, since blocks often re-arm just
     /// after their deadline, capped at 4500 s; a shorter one is honoured, or the growth curve if longer; none (or 0)
-    /// waits 300–600 s.
+    /// waits the curve, at least 300 s. The curve tops out at an hour, so a block that never lifts (a paused org) costs
+    /// one try an hour.
     public static func nextDelay(strike: Int, retryAfter: TimeInterval?) -> TimeInterval {
-        let curve = min(30 * pow(2, Double(max(1, strike) - 1)), 600)
-        guard let retryAfter, retryAfter > 0 else { return min(max(curve, 300), 600) }
+        let curve = min(30 * pow(2, Double(max(1, strike) - 1)), 3600)
+        guard let retryAfter, retryAfter > 0 else { return max(curve, 300) }
         if retryAfter > 600 { return min(retryAfter + 900, 4500) }
         return max(retryAfter, curve)
     }

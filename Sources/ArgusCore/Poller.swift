@@ -539,13 +539,13 @@ public struct TaskSleeper: Sleeper {
             state.update(key) { $0.stale = true; $0.error = "HTTP 401" }
         case .failed(let reason):
             state.update(key) { $0.stale = true; $0.error = reason }
-        case .rateLimited(let retryAfter):
+        case .rateLimited(let retryAfter, let message):
             let strike = (strikes[key] ?? 0) + 1
             strikes[key] = strike
             let until = now().addingTimeInterval(RateLimitPolicy.nextDelay(strike: strike, retryAfter: retryAfter))
             backoffEnd[key] = until
             state.rateLimitedUntil[key] = until
-            state.update(key) { $0.stale = true; $0.error = "rate limited" }
+            state.update(key) { $0.stale = true; $0.error = message ?? "rate limited" }
         }
         saveReadings()
     }
