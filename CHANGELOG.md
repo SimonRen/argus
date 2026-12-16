@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.10.4] - 2026-12-16
+
 ### Changed
 
 - An account that keeps getting rate-limited is retried less and less often, down to once an hour, instead of every 10 minutes; the stale tooltip shows the vendor's message when the rate limit came with one.
