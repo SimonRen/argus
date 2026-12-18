@@ -6,6 +6,10 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+### Fixed
+
+- Clicking the menubar icon while the popover is open now closes it on macOS 26; 0.10.5 still closed and reopened it.
+
 ## [0.10.5] - 2026-12-18
 
 ### Fixed

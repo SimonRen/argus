@@ -42,8 +42,9 @@ struct PopoverWarmup {
     private let redraws = RedrawTracking()
     private var appearanceObservation: NSKeyValueObservation?
     private var activation: NSObjectProtocol?
-    /// Clicks in other apps while the popover is shown.
+    /// Clicks in other apps, and clicks and Esc in this one, while the popover is shown.
     private var outsideClicks: Any?
+    private var localEvents: Any?
     private var popover: NSPopover?
     /// Holds the hosting view in a hidden window until the popover is first shown, so AppKit/SwiftUI bridge setup is off the click path.
     private var warmWindow: NSWindow?
@@ -67,10 +68,10 @@ struct PopoverWarmup {
         render()
     }
 
-    /// One transient popover hosting `content`; with no status item window, clicks open the manager instead.
+    /// One popover hosting `content`; with no status item window, clicks open the manager instead.
     func attach(popover content: NSViewController, screen: PopoverScreen, openManager: @escaping () -> Void) {
         let popover = NSPopover()
-        popover.behavior = .transient
+        popover.behavior = .applicationDefined
         popover.animates = false
         popover.contentViewController = content
         popover.delegate = self
@@ -113,8 +114,7 @@ struct PopoverWarmup {
     func togglePopover() {
         guard let popover else { return }
         if popover.isShown {
-            popover.close()
-            stopOutsideClicks()
+            popover.performClose(nil)
             return
         }
         guard let button = item.button, button.window != nil else {
@@ -128,27 +128,44 @@ struct PopoverWarmup {
         NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
-        // A transient popover closes on outside clicks only while the app is active; activation can be refused,
-        // so a click in any other app closes it too (mouse events need no permission).
-        outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
-            MainActor.assumeIsolated { self?.closePopover() }
+        installDismissal()
+    }
+
+    /// The popover closes only here. On macOS 26 a press on the status item goes to another process and closed a transient
+    /// popover before the button's action ran on release, which then reopened it; that press is left to the action.
+    private func installDismissal() {
+        let downs: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: downs) { [weak self] event in
+            let location = event.locationInWindow, isLeft = event.type == .leftMouseDown
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if isLeft, self.item.button?.window?.frame.contains(location) == true { return }
+                self.closePopover()
+            }
+        }
+        localEvents = NSEvent.addLocalMonitorForEvents(matching: downs.union(.keyDown)) { [weak self] event in
+            let window = event.window, type = event.type, isEscape = type == .keyDown && event.keyCode == 53
+            let consumed = MainActor.assumeIsolated { () -> Bool in
+                guard let self, let panel = self.popover?.contentViewController?.view.window else { return false }
+                if type == .keyDown {
+                    guard isEscape, window === panel else { return false }
+                    self.closePopover()
+                    return true
+                }
+                if window === panel || (type == .leftMouseDown && window === self.item.button?.window) { return false }
+                self.closePopover()
+                return false
+            }
+            return consumed ? nil : event
         }
     }
 
     func closePopover() { popover?.performClose(nil) }
 
-    /// A press on the status button would close the transient popover before the button's action runs, which then reopened it;
-    /// that press is left to `togglePopover`, which closes without asking.
-    func popoverShouldClose(_ popover: NSPopover) -> Bool {
-        guard let event = NSApp.currentEvent, event.type == .leftMouseDown, let window = item.button?.window else { return true }
-        return event.window !== window
-    }
-
-    func popoverDidClose(_ notification: Notification) { stopOutsideClicks() }
-
-    private func stopOutsideClicks() {
-        if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
+    func popoverDidClose(_ notification: Notification) {
+        for monitor in [outsideClicks, localEvents].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
         outsideClicks = nil
+        localEvents = nil
     }
 
     /// Draws the current summary and re-arms observation of everything it read.
