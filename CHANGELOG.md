@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-18
+
 ### Added
 
 - On macOS 27 or later, drag a context in Manage accounts to reorder that tool's contexts, Default included. The order is kept and also orders that tool's popover cards, menubar values and `argus-cli list`.
