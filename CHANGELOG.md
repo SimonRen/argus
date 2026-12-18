@@ -6,6 +6,10 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+### Fixed
+
+- Clicking the menubar icon while the popover is open closes it, instead of closing and reopening it.
+
 ## [0.10.4] - 2026-12-16
 
 ### Changed

@@ -113,7 +113,8 @@ struct PopoverWarmup {
     func togglePopover() {
         guard let popover else { return }
         if popover.isShown {
-            popover.performClose(nil)
+            popover.close()
+            stopOutsideClicks()
             return
         }
         guard let button = item.button, button.window != nil else {
@@ -136,7 +137,16 @@ struct PopoverWarmup {
 
     func closePopover() { popover?.performClose(nil) }
 
-    func popoverDidClose(_ notification: Notification) {
+    /// A press on the status button would close the transient popover before the button's action runs, which then reopened it;
+    /// that press is left to `togglePopover`, which closes without asking.
+    func popoverShouldClose(_ popover: NSPopover) -> Bool {
+        guard let event = NSApp.currentEvent, event.type == .leftMouseDown, let window = item.button?.window else { return true }
+        return event.window !== window
+    }
+
+    func popoverDidClose(_ notification: Notification) { stopOutsideClicks() }
+
+    private func stopOutsideClicks() {
         if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
         outsideClicks = nil
     }
