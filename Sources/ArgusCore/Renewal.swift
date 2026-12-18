@@ -30,6 +30,9 @@ public actor Renewer {
 
     static let claudeURL = URL(string: "https://platform.claude.com/v1/oauth/token")!
     static let claudeClientID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
+    /// The renewal client's timeout. Vendors rotate the refresh token as they answer, so a reply cut off leaves the saved
+    /// copy spent: it waits longer than a reading does, yet under the vault lock's 30 s wait, so argus-cli isn't turned away.
+    public static let grantTimeout: TimeInterval = 25
     static let codexURL = URL(string: "https://auth.openai.com/oauth/token")!
     static let codexClientID = "app_EMoamEEZ73f0CkXaXp7hrann"
     static let googleURL = URL(string: "https://oauth2.googleapis.com/token")!
@@ -169,10 +172,23 @@ public actor Renewer {
             stamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
             auth["last_refresh"] = stamp.string(from: now())
             return Self.serialized(auth)
-        case .response(400, _, _), .response(401, _, _):
+        case .response(let status, _, let body) where Self.codexRefusedForGood(status, body):
             return .failure(.refused)
         case let other:
             return .failure(.transient(Self.describe(other)))
+        }
+    }
+
+    /// A refusal for good, by Codex's own rule (codex-rs `request_chatgpt_token_refresh`): the refresh token expired, reused
+    /// or invalidated, a 400 `invalid_grant`, or a 401 naming a code. A 401 with none (a proxy's page), a 403, a 429, a 5xx
+    /// or another 400 is a hiccup. The code is read as Codex reads it: `error` as a string, then `error.code`, then `code`.
+    static func codexRefusedForGood(_ status: Int, _ body: Data) -> Bool {
+        let json = jsonObject(body) ?? [:]
+        let code = (nonEmpty(json["error"]) ?? nonEmpty((json["error"] as? [String: Any])?["code"]) ?? nonEmpty(json["code"]))?.lowercased()
+        switch code {
+        case "refresh_token_expired", "refresh_token_reused", "refresh_token_invalidated": return true
+        case "invalid_grant" where status == 400: return true
+        default: return status == 401 && code != nil
         }
     }
 

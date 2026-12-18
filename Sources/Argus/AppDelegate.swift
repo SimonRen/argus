@@ -63,13 +63,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         let tools: [any ToolAdapter] = [ClaudeTool(env: env), CodexTool(env: env), AgyTool(env: env)]
-        let http = HTTPClient(session: URLSession(configuration: .ephemeral))
+        let session = URLSession(configuration: .ephemeral)
+        let http = HTTPClient(session: session)
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         let now: @Sendable () -> Date = { Date() }
         let state = AppState(defaults: .standard, now: now)
         let poller = Poller(state: state, tools: tools, vault: vault,
                             fetcher: AllowanceFetcher(http: http, version: version, now: now),
-                            sleeper: TaskSleeper(), now: now, renewer: Renewer(http: http, tools: tools, now: now),
+                            sleeper: TaskSleeper(), now: now, renewer: Renewer(http: HTTPClient(session: session, timeout: Renewer.grantTimeout), tools: tools, now: now),
                             readingsFile: supportRoot.appending(path: "readings.json"), spacing: 3...10)
         self.poller = poller
         // argus-cli posts this after it changes a profile, a saved account or a live login; the profiles, the vault and

@@ -103,7 +103,7 @@ fileprivate actor Gate {
         #expect(await rig.saved(rig.work) == ["w@example.com"])
 
         #expect(await rig.run("switch", "codex", "a") == .init(status: 0, changed: true))
-        #expect(rig.stdout.contains("Codex now signs in as a@example.com."))
+        #expect(rig.stdout.contains("Codex now signs in as a@example.com. Any Codex session that still has the previous account asks to sign in again; reopen it."))
         #expect(rig.liveTag() == "a")
         #expect(rig.liveTag(in: rig.work) == "w")
         // The outgoing login was kept in the default's list; the Work list is untouched.
@@ -214,6 +214,26 @@ fileprivate actor Gate {
         #expect(await rig.run("switch", "codex", "a", "-p", "work").status == 0)
         #expect(rig.restarts == ["Work"])
         #expect(rig.stdout.contains("Restarted the Codex app-server"))
+    }
+
+    @Test func `REQ/F10-AC-10.c5 a Codex switch to a login the app saw OpenAI refuse is refused until it is saved again`() async throws {
+        let rig = try Rig()
+        try rig.signIn("a", in: rig.work)
+        #expect(await rig.run("save", "codex", "-p", "work").status == 0)
+        try rig.signIn("b", in: rig.work)
+        guard case .valid(let a)? = await rig.vault.entries(rig.work).first(where: { if case .valid(let e) = $0 { e.label == "a@example.com" } else { false } })
+        else { Issue.record("no saved a"); return }
+        let digest = sha256Hex(Data(a.payload.utf8))
+        try Data(#"[{"key":{"tool":"codex","id":"\#(a.identity.fileID)"},"needsSignIn":"\#(digest)"}]"#.utf8).write(to: rig.readingsFile)
+        #expect(await rig.run("switch", "codex", "a", "-p", "work").status == 1)
+        #expect(rig.stderr.contains("a@example.com's saved login was refused by OpenAI."))
+        #expect(try Data(contentsOf: URL(fileURLWithPath: rig.work.path!).appending(path: "auth.json")) == Data(codexAuth("b").utf8))
+        // A new sign-in saved over it is another login: the old refusal no longer holds.
+        let workAuth = URL(fileURLWithPath: rig.work.path!).appending(path: "auth.json")
+        try Data(codexAuth("a").replacingOccurrences(of: "test-refresh-a", with: "test-refresh-a2").utf8).write(to: workAuth)
+        #expect(await rig.run("save", "codex", "-p", "work").status == 0)
+        try rig.signIn("b", in: rig.work)
+        #expect(await rig.run("switch", "codex", "a", "-p", "work").status == 0)
     }
 
     @Test func `REQ/F10-AC-10.c6 list shows each profile's accounts, live mark and the app's last readings, and never a token`() async throws {

@@ -135,13 +135,34 @@ struct ManagerView: View {
                             }
                         }
                         .padding(.leading, 10).padding(.trailing, 6).frame(height: 28)
-                        ForEach(state.contexts(tool), id: \.self) { sidebarRow($0, t) }
+                        contextRows(tool, t)
                     }
                 }
             }
             .padding(.horizontal, 10).padding(.vertical, 12)
         }
         .frame(maxHeight: .infinity).background(t.side)
+    }
+
+    /// A tool's context rows, which reorder by drag where the system offers it (macOS 27); each tool is its own container.
+    @ViewBuilder private func contextRows(_ tool: Tool, _ t: Theme) -> some View {
+        if #available(macOS 27, *) {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(state.contexts(tool), id: \.self) { sidebarRow($0, t) }.reorderable()
+            }
+            .reorderContainer(for: ToolContext.self, itemID: \.self) { difference in
+                guard let moved = difference.sources.first else { return }
+                let before: ToolContext? = switch difference.destination.position {
+                case .before(let target): target
+                case .end: nil
+                }
+                Task {
+                    if let error = await commands.moveContext(moved, before: before) { show(error, problem: true, in: selected) }
+                }
+            }
+        } else {
+            ForEach(state.contexts(tool), id: \.self) { sidebarRow($0, t) }
+        }
     }
 
     private func sidebarRow(_ context: ToolContext, _ t: Theme) -> some View {

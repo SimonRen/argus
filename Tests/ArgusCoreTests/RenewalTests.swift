@@ -245,7 +245,10 @@ fileprivate func agyInner(_ envelope: VaultEnvelope?) -> [String: Any]? {
     @Test(arguments: [
         (Tool.claude, TestHTTPStub.Reply.json(400, #"{"error":"invalid_grant"}"#)),
         (Tool.claude, .json(403, #"{"error":"invalid_grant","error_description":"revoked"}"#)),
-        (Tool.codex, .json(400, "{}")), (Tool.codex, .json(401, "not json")),
+        // Codex's own rule: the code read from `error`, then `error.code`, then `code`.
+        (Tool.codex, .json(400, #"{"error":"invalid_grant"}"#)),
+        (Tool.codex, .json(401, #"{"error":{"code":"refresh_token_reused"}}"#)),
+        (Tool.codex, .json(403, #"{"code":"refresh_token_expired"}"#)),
         (Tool.agy, .json(400, #"{"error":"invalid_grant"}"#)),
     ])
     func `REQ/F04-AC-4.c9 a refused renewal marks needs sign-in, leaves the vault file alone and stops polling it`(tool: Tool, refusal: TestHTTPStub.Reply) async throws {
@@ -265,10 +268,34 @@ fileprivate func agyInner(_ envelope: VaultEnvelope?) -> [String: Any]? {
         #expect(rig.stub.requests.count == sent)
     }
 
+    @Test func `REQ/F04-AC-4.c9 a manual Codex switch renews a due target first and is refused when OpenAI refuses it`() async throws {
+        let rig = try PollerRig(renewing: true) { request in isTokenRequest(request) ? .json(400, #"{"error":"invalid_grant"}"#) : okReply(request) }
+        let key = try await rig.save(testLogin(.codex, "b", expiry: soon))
+        #expect(await rig.poller.readyToSwitch(key, in: .default(.codex))
+                == "b@example.com's saved login was refused by OpenAI. Sign in with Codex as b@example.com and save it again. Nothing was written.")
+        #expect(rig.state.status[key]?.flag == .needsSignIn)
+        // Refused for good: asked again, nothing is sent.
+        let sent = rig.tokenRequests.count
+        #expect(await rig.poller.readyToSwitch(key, in: .default(.codex)) != nil)
+        #expect(rig.tokenRequests.count == sent)
+
+        let busy = try PollerRig(renewing: true) { request in isTokenRequest(request) ? .json(503, "busy") : okReply(request) }
+        let other = try await busy.save(testLogin(.codex, "c", expiry: soon))
+        #expect(await busy.poller.readyToSwitch(other, in: .default(.codex))
+                == "c@example.com's saved login couldn't be renewed right now (HTTP 503). Nothing was written — retry in a moment.")
+        // A token that isn't due goes as it is.
+        let fresh = try await busy.save(testLogin(.codex, "d", expiry: busy.clock.now.addingTimeInterval(3600)))
+        let before = busy.tokenRequests.count
+        #expect(await busy.poller.readyToSwitch(fresh, in: .default(.codex)) == nil)
+        #expect(busy.tokenRequests.count == before)
+    }
+
     // MARK: F04-AC-4.c10
 
     @Test(arguments: [
         (Tool.codex, TestHTTPStub.Reply.json(403, "{}")),
+        // A Codex 400 or 401 without a refusal code (a proxy's page) says nothing of the sign-in.
+        (Tool.codex, .json(400, "{}")), (Tool.codex, .json(401, "not json")), (Tool.codex, .json(429, "{}")),
         (Tool.claude, .json(401, #"{"error":"invalid_client"}"#)),
         (Tool.claude, .json(503, "busy")),
         (Tool.agy, .json(500, "{}")),

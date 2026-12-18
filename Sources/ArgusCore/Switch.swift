@@ -16,11 +16,15 @@ public struct SwitchFaults: Sendable {
     public var beforeVerify: (@Sendable () async -> Void)?
     /// Every rollback write fails.
     public var failRestore: Bool
+    /// Codex: runs once the target is staged, before auth.json is compared with what the switch read.
+    public var beforeCodexCheck: (@Sendable () async -> Void)?
 
-    public init(failAt: SwitchStep? = nil, beforeVerify: (@Sendable () async -> Void)? = nil, failRestore: Bool = false) {
+    public init(failAt: SwitchStep? = nil, beforeVerify: (@Sendable () async -> Void)? = nil, failRestore: Bool = false,
+                beforeCodexCheck: (@Sendable () async -> Void)? = nil) {
         self.failAt = failAt
         self.beforeVerify = beforeVerify
         self.failRestore = failRestore
+        self.beforeCodexCheck = beforeCodexCheck
     }
 }
 
@@ -350,6 +354,16 @@ public struct Switcher: Sendable {
                 return .refused("\(name)'s live login changed since the automatic switch was decided. Nothing was written.")
             }
         }
+        // Codex: what auth.json held when it was read, compared again just before the target replaces it.
+        var codexStart: Data?
+        if tool == .codex {
+            if case .signedIn(let login) = live { codexStart = login.bytes } else {
+                guard let snapshot = fileSnapshot(codexAuthURL) else {
+                    return .refused("\(name)'s login can't be read right now, so switching \(name) is paused. Nothing was written — retry in a moment.")
+                }
+                codexStart = snapshot
+            }
+        }
         var outgoing = "the previous login"
         if case .signedIn(let login) = live {
             if !login.label.isEmpty { outgoing = login.label }
@@ -357,6 +371,7 @@ public struct Switcher: Sendable {
                 return .failed("Switch failed — \(name) still uses \(outgoing)")
             }
         }
+        if tool == .codex { return await swapCodex(target, payload: payload, read: live, start: codexStart, outgoing: outgoing) }
         var snapshots: [Snapshot] = []
         var written = await write(target, payload: payload, snapshots: &snapshots)
         if written.ok {
@@ -375,6 +390,44 @@ public struct Switcher: Sendable {
         }
         if tool == .claude { removeJournal() }
         return notice(target)
+    }
+
+    /// auth.json, through a symlink rather than over it: a dotfiles-managed auth.json stays linked.
+    private var codexAuthURL: URL { env.liveCodexHome.appending(path: "auth.json").resolvingSymlinksInPath() }
+
+    /// Codex renews its login by rewriting auth.json, under a lock Argus doesn't share, so the target is staged, auth.json
+    /// is compared with what the switch read (`start`, nil: absent), and only then renamed in. A change since the read is
+    /// never overwritten: the same account renewed is saved back and the switch tried once more; anything else refuses.
+    /// A change after the rename is kept too, never undone: putting old bytes back could reinstate a spent refresh token.
+    private func swapCodex(_ target: VaultEnvelope, payload: Data, read live: LiveState, start: Data?, outgoing: String,
+                           retried: Bool = false) async -> SwitchOutcome {
+        let name = named(.codex)
+        try? FileManager.default.createDirectory(at: env.liveCodexHome, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let auth = codexAuthURL
+        guard faults.failAt != .writeCodexAuth, let staged = writeStagedFile(payload, besides: auth) else {
+            return .failed("Switch failed — \(name) still uses \(outgoing)")
+        }
+        await faults.beforeCodexCheck?()
+        guard fileSnapshot(auth) == .some(start) else {
+            unlink(staged.path)
+            let fresh = await CodexTool(env: env).readLive()
+            if !retried, case .signedIn(let was) = live, case .signedIn(let login) = fresh, login.identity.key == was.identity.key,
+               await keepOutgoing(fresh, login) {
+                return await swapCodex(target, payload: payload, read: fresh, start: login.bytes, outgoing: outgoing, retried: true)
+            }
+            return .refused("\(name)'s login changed during the switch. Nothing was written — retry in a moment.")
+        }
+        guard rename(staged.path, auth.path) == 0 else {
+            unlink(staged.path)
+            return .failed("Switch failed — \(name) still uses \(outgoing)")
+        }
+        await faults.beforeVerify?()
+        if faults.failAt != .verify, fileSnapshot(auth) == .some(.some(payload)) { return notice(target) }
+        if case .signedIn(let login) = await CodexTool(env: env).readLive(), login.identity.key != target.identityKey {
+            _ = await keepOutgoing(.signedIn(login), login)
+            return .failed("Switch failed — \(name)'s login changed during the switch, so it now uses \(login.label.isEmpty ? "another login" : login.label). Nothing was undone.")
+        }
+        return .failed("Switch failed — \(name)'s login changed during the switch and was left as it is.")
     }
 
     /// Step 3: the outgoing login is synced back to its entry in the context's list, or kept there as a new one.
@@ -422,12 +475,7 @@ public struct Switcher: Sendable {
             snapshots.append(.file(config, before: current))
             return (writeFileAtomically(spliced, to: config), value)
         case .codex:
-            try? FileManager.default.createDirectory(at: env.liveCodexHome, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            // Through a symlink, not over it: a dotfiles-managed auth.json stays linked.
-            let auth = env.liveCodexHome.appending(path: "auth.json").resolvingSymlinksInPath()
-            guard faults.failAt != .writeCodexAuth, let before = fileSnapshot(auth) else { return (false, nil) }
-            snapshots.append(.file(auth, before: before))
-            return (writeFileAtomically(payload, to: auth), nil)
+            preconditionFailure("Codex switches through swapCodex")
         case .agy:
             guard faults.failAt != .writeAgyKeychain, let before = await keychainSnapshot(AgyTool.service, AgyTool.account) else { return (false, nil) }
             snapshots.append(.keychain(service: AgyTool.service, account: AgyTool.account, before: before))
@@ -511,8 +559,7 @@ public struct Switcher: Sendable {
             let expected = (try? JSONSerialization.jsonObject(with: Data(target.claudeAccount!.utf8))) as? NSDictionary
             ok = written != nil && readBack == .found(written!) && account != nil && account == expected
         case .codex:
-            guard case .signedIn(let login) = await CodexTool(env: env).readLive() else { return false }
-            ok = login.identity.key == target.identityKey
+            preconditionFailure("Codex switches through swapCodex")
         case .agy:
             guard case .signedIn(let login) = await AgyTool(env: env).readLive(),
                   let file = try? Data(contentsOf: agyFolder.appending(path: "antigravity-oauth-token")),
@@ -557,7 +604,9 @@ public struct Switcher: Sendable {
             // The desktop app runs from the default home, so only a default switch leaves it behind.
             let desktop = isDefault && CodexProcesses.desktopAppRunning(lines)
             // The app-server is restarted by the caller (AccountCommands); only the desktop app is left to name.
-            let suffix = desktop ? " The running Codex desktop app still uses the previous account." : ""
+            // Codex won't renew a login auth.json no longer holds: a process still on the old one asks to sign in again.
+            let suffix = " Any Codex session that still has the previous account asks to sign in again; reopen it."
+                + (desktop ? " The running Codex desktop app still has the previous account: quit and reopen it." : "")
             return .switched(notice: "\(name) now signs in as \(email).\(suffix)", daemonRunning: daemon)
         }
     }

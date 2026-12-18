@@ -285,6 +285,11 @@ public struct ArgusCLI {
 
     private func switchTo(_ query: String, in context: ToolContext, alongside contexts: [ToolContext]) async throws -> Outcome {
         let key = try await account(query, in: context).key
+        // The app renews a due Codex target before switching; this one only knows what the app last saw refused.
+        if key.tool == .codex, case .valid(let entry)? = await vault.entry(context, id: key.id), Poller.isRefused(entry, in: readingsFile) {
+            err(Poller.refusedLogin(entry))
+            return Outcome(status: 1, changed: false)
+        }
         switch await switcher.switchTo(key, in: context, alongside: contexts) {
         case .noOp:
             out("\(Self.named(context)) already signs in as that account.")

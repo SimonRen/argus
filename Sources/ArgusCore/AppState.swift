@@ -104,7 +104,8 @@ extension ToolSnapshot {
 
     /// 3, 5 or 10 (defaults key "intervalMinutes"); anything else reads as 5.
     public internal(set) var intervalMinutes: Int
-    /// Each tool's added contexts (defaults key "contexts.<tool>"), the default not among them.
+    /// Each tool's contexts as stored (defaults key "contexts.<tool>"), in the owner's order; the default is among them
+    /// only once moved, and goes first while it isn't.
     public internal(set) var addedContexts: [Tool: [ToolContext]] = [:]
     /// Per tool, per context id: the live login last read.
     public internal(set) var live: [Tool: [String: LiveState]] = [:]
@@ -141,16 +142,19 @@ extension ToolSnapshot {
         for tool in Tool.allCases where tool.supportsContexts { addedContexts[tool] = storedContexts(tool) }
     }
 
-    /// The tool's added contexts as stored (defaults key "contexts.<tool>"), the default not among them.
+    /// The tool's contexts as stored (defaults key "contexts.<tool>"); builds before reordering skip the default in it.
     private func storedContexts(_ tool: Tool) -> [ToolContext] {
         defaults.data(forKey: Self.contextsKey(tool))
-            .flatMap { try? JSONDecoder().decode([ToolContext].self, from: $0) }?.filter { $0.tool == tool && !$0.isDefault } ?? []
+            .flatMap { try? JSONDecoder().decode([ToolContext].self, from: $0) }?.filter { $0.tool == tool } ?? []
     }
 
     static func contextsKey(_ tool: Tool) -> String { "contexts.\(tool.rawValue)" }
 
-    /// The default context, then those added.
-    public func contexts(_ tool: Tool) -> [ToolContext] { [.default(tool)] + (addedContexts[tool] ?? []) }
+    /// The tool's contexts in the owner's order, the default first until it is moved.
+    public func contexts(_ tool: Tool) -> [ToolContext] {
+        let stored = addedContexts[tool] ?? []
+        return stored.contains(where: \.isDefault) ? stored : [.default(tool)] + stored
+    }
 
     /// The context's live login; nil before its first read.
     public func liveState(_ context: ToolContext) -> LiveState? { live[context.tool]?[context.id] }
@@ -282,6 +286,24 @@ extension AppState {
                 self.addedContexts[tool]?.removeAll { $0.id == context.id }
                 self.live[tool]?[context.id] = nil
                 self.entries[tool]?[context.id] = nil
+                self.saveContexts(tool)
+            }
+        }
+    }
+
+    /// Moves `context` before `target`, or to the end when it is nil, the stored list read again and written inside the
+    /// tool's exclusive section; the order is the popover's, the menubar's and argus-cli's. Throws the section's `VaultError`.
+    public func moveContext(_ context: ToolContext, before target: ToolContext?, vault: Vault) async throws {
+        let tool = context.tool
+        guard target?.id != context.id, target.map({ $0.tool == tool }) ?? true else { return }
+        try await vault.exclusive(tool) {
+            await MainActor.run {
+                self.reloadContexts()
+                var order = self.contexts(tool)
+                guard let from = order.firstIndex(where: { $0.id == context.id }) else { return }
+                let moved = order.remove(at: from)
+                order.insert(moved, at: target.flatMap { t in order.firstIndex { $0.id == t.id } } ?? order.endIndex)
+                self.addedContexts[tool] = order
                 self.saveContexts(tool)
             }
         }

@@ -145,6 +145,15 @@ fileprivate let start = Date(timeIntervalSince1970: 1_790_000_000)
         #expect(defaults.object(forKey: "showInPopover.claude") as? Bool == false)
     }
 
+    @Test func `REQ/F09-AC-9.c6 a context moved in the sidebar moves its menubar segment`() async throws {
+        let rig = try PollerRig(live: [.claude: [.signedIn(testLogin(.claude, "a"))]])
+        let cmds = commands(rig)
+        let work = await addWork(rig, cmds, live: .signedIn(testLogin(.claude, "w")))
+        #expect(await cmds.moveContext(work, before: .default(.claude)) == nil)
+        let summary = MenuBarSummary.build(Tool.allCases.flatMap(rig.state.contexts).map(rig.state.snapshot), isShown: { _ in true })
+        #expect(summary.segments.map(\.context) == ["Work", nil])
+    }
+
     // MARK: F09-AC-9.c5
 
     @Test func `REQ/F09-AC-9.c5 a context needs a full path not already a context, and a name of its own`() async throws {
@@ -162,6 +171,26 @@ fileprivate let start = Date(timeIntervalSince1970: 1_790_000_000)
         #expect(rig.state.contexts(.claude).last?.path == rig.box.home.path + "/.claude-home")
         // Codex resolves its home: the default home under another spelling is no new context.
         #expect(await cmds.addContext(.codex, path: rig.box.codexHome.path + "/", name: "") == "That folder is already a Codex context.")
+    }
+
+    @Test func `REQ/F09-AC-9.c5 contexts reorder, the default too, and the order persists`() async throws {
+        let box = try TestSandbox(security: ScriptedSecurity([]))
+        let vault = try Vault(supportRoot: box.supportRoot)
+        let defaults = UserDefaults(suiteName: UUID().uuidString)!
+        let a = ToolContext(tool: .claude, path: box.root.path + "/a", name: "A"), b = ToolContext(tool: .claude, path: box.root.path + "/b", name: "B")
+        // As builds before reordering stored them: the default left out, and first.
+        defaults.set(try JSONEncoder().encode([a, b]), forKey: "contexts.claude")
+        let state = AppState(defaults: defaults)
+        #expect(state.contexts(.claude) == [.default(.claude), a, b])
+        try await state.moveContext(b, before: .default(.claude), vault: vault)
+        #expect(state.contexts(.claude) == [b, .default(.claude), a])
+        try await state.moveContext(.default(.claude), before: nil, vault: vault)
+        #expect(state.contexts(.claude) == [b, a, .default(.claude)])
+        try await state.moveContext(b, before: .default(.claude), vault: vault)
+        #expect(state.contexts(.claude) == [a, b, .default(.claude)])
+        #expect(AppState(defaults: defaults).contexts(.claude) == [a, b, .default(.claude)])
+        #expect(AppState(defaults: defaults).contexts(.codex) == [.default(.codex)])
+        #expect(box.violations.isEmpty)
     }
 
     @Test func `REQ/F09-AC-9.c5 contexts persist; removing one forgets its live login`() async throws {

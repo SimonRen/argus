@@ -6,6 +6,20 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+### Added
+
+- On macOS 27 or later, drag a context in Manage accounts to reorder that tool's contexts, Default included. The order is kept and also orders that tool's popover cards, menubar values and `argus-cli list`.
+
+### Changed
+
+- The Codex switch notice says that a Codex session still on the previous account asks to sign in again and should be reopened.
+
+### Fixed
+
+- A Codex switch no longer overwrites tokens Codex renewed while it ran, and a failed one no longer puts back old ones: the outgoing login Codex just renewed is saved first, and a change mid-switch is kept instead of undone. Old tokens put back could leave Codex signed out with "refresh token was already used".
+- Switching to a saved Codex account whose token is due renews it first, and one OpenAI refused is turned away, so a login a lost renewal reply left unusable is never installed. argus-cli refuses one the app saw refused.
+- Codex renewal tells a refusal from a hiccup the way Codex does: only an expired, reused or revoked token (or `invalid_grant`) means Needs sign-in; a proxy's 401, a 429 or a server error is retried. A renewal now waits 25 s for its reply instead of 15 s.
+
 ## [0.10.6] - 2026-12-18
 
 ### Fixed

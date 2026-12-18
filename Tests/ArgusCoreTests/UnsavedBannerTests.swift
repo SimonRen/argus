@@ -122,11 +122,11 @@ fileprivate func holdSection(_ vault: Vault, _ tool: Tool) async -> (gate: TestG
             try await Task.sleep(for: .milliseconds(10))
             waited += 1
         }
-        #expect(cmds.notice == "Codex now signs in as b@example.com.")
+        #expect(cmds.notice == "Codex now signs in as b@example.com. Any Codex session that still has the previous account asks to sign in again; reopen it.")
         #expect(cmds.pending == [.default(.codex): .switched(key, ok: true)])
         // Only the live refresh after the notice waits for agy's section.
         await agy.gate.release()
-        #expect(await switching.value == .switched(notice: "Codex now signs in as b@example.com.", daemonRunning: false))
+        #expect(await switching.value == .switched(notice: "Codex now signs in as b@example.com. Any Codex session that still has the previous account asks to sign in again; reopen it.", daemonRunning: false))
         try await agy.task.value
     }
 
@@ -152,8 +152,8 @@ fileprivate func holdSection(_ vault: Vault, _ tool: Tool) async -> (gate: TestG
         try rig.box.write("codex/auth.json", codexAuth("a"))
         let cmds = commands(rig)
         let outcome = await cmds.switchTo(AccountKey(tool: .codex, id: target.identity.fileID), in: .default(.codex))
-        #expect(outcome == .switched(notice: "Codex now signs in as b@example.com.", daemonRunning: false))
-        #expect(cmds.notice == "Codex now signs in as b@example.com.")
+        #expect(outcome == .switched(notice: "Codex now signs in as b@example.com. Any Codex session that still has the previous account asks to sign in again; reopen it.", daemonRunning: false))
+        #expect(cmds.notice == "Codex now signs in as b@example.com. Any Codex session that still has the previous account asks to sign in again; reopen it.")
         #expect(rig.tools[.codex]!.reads >= 2)   // read again, then refreshed
         #expect(rig.state.saved(.default(.codex)).count == 2)
         cmds.dismissNotice()
@@ -165,7 +165,7 @@ fileprivate func holdSection(_ vault: Vault, _ tool: Tool) async -> (gate: TestG
     }
 
     @Test func `REQ/F03-AC-3.c14 a Codex switch with the app-server running restarts it at once and says how it went`() async throws {
-        let lead = "Codex now signs in as b@example.com."
+        let lead = "Codex now signs in as b@example.com. Any Codex session that still has the previous account asks to sign in again; reopen it."
         for failure in [nil, "timed out"] as [String?] {
             let rig = try PollerRig()
             try rig.box.write("codex/auth.json", codexAuth("b"))

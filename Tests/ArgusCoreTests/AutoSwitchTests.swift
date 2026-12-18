@@ -374,7 +374,7 @@ fileprivate final class NoteBox: @unchecked Sendable {
         let outcome = await switcher.switchTo(rig.key("b"), in: .default(.codex), expectingLive: rig.key("a").id)
         #expect(outcome == .refused("Codex's live login changed since the automatic switch was decided. Nothing was written."))
         #expect(rig.liveTag == "c")
-        #expect(await switcher.switchTo(rig.key("b"), in: .default(.codex), expectingLive: rig.key("c").id) == .switched(notice: "Codex now signs in as b@example.com.", daemonRunning: false))
+        #expect(await switcher.switchTo(rig.key("b"), in: .default(.codex), expectingLive: rig.key("c").id) == .switched(notice: "Codex now signs in as b@example.com. Any Codex session that still has the previous account asks to sign in again; reopen it.", daemonRunning: false))
     }
 
     @Test func `REQ/F11-AC-11.c12 an account live in another profile is no target, two profiles draining one allowance`() async throws {

@@ -113,6 +113,12 @@ public enum PendingAction: Sendable, Equatable {
     public func switchTo(_ key: AccountKey, in context: ToolContext, automatic: Bool = false, expectingLive: String? = nil,
                          stillWanted: (@Sendable () async -> Bool)? = nil) async -> SwitchOutcome {
         begin(.switching(key), in: context)
+        // Auto-switch readied its target already (`Poller.freshen`).
+        if !automatic, key.tool == .codex, let why = await poller.readyToSwitch(key, in: context) {
+            settle(key, in: context, ok: false)
+            show(why, problem: true)
+            return .refused(why)
+        }
         let outcome = await switcher.switchTo(key, in: context, alongside: state.contexts(key.tool), expectingLive: expectingLive,
                                               stillWanted: stillWanted)
         await poller.reloadVault()
@@ -277,6 +283,16 @@ extension AccountCommands {
         // A path added before brings back the list it had.
         await poller.reloadVault()
         await poller.rereadLive([tool])
+        return nil
+    }
+
+    /// Moves `context` before `target` in its tool's order, or to the end when it is nil. -> why not, else nil.
+    public func moveContext(_ context: ToolContext, before target: ToolContext?) async -> String? {
+        do {
+            try await state.moveContext(context, before: target, vault: vault)
+        } catch {
+            return "\(error)"
+        }
         return nil
     }
 

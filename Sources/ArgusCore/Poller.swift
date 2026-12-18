@@ -406,6 +406,34 @@ public struct TaskSleeper: Sleeper {
         case unusable
     }
 
+    /// Before a manual Codex switch: nil when `list`'s copy of `key` may go live, else why not. A copy the vendor refused
+    /// is turned away, and one whose access token is due is renewed first: when a renewal's reply was lost after OpenAI
+    /// rotated the token, that copy is spent, and this renewal finds out instead of Codex signing out after the switch.
+    public func readyToSwitch(_ key: AccountKey, in list: ToolContext) async -> String? {
+        guard case .valid(var envelope)? = await vault.entry(list, id: key.id) else { return nil }
+        let name = envelope.label.isEmpty ? "That account" : envelope.label
+        let refused = Self.refusedLogin(envelope)
+        guard state.status[key]?.flag != .needsSignIn else { return refused }
+        guard let renewer else { return nil }
+        var tokens = envelope.payloadBytes.flatMap { tokenSet(key.tool, bytes: $0) }
+        guard tokens?.accessToken == nil || (tokens?.accessTokenExpiry ?? .distantFuture) < now().addingTimeInterval(300) else { return nil }
+        if await renew(key, list, .nearExpiry(accessToken: tokens?.accessToken ?? ""), renewer, &envelope, &tokens) { return nil }
+        if state.status[key]?.flag == .needsSignIn { return refused }
+        return "\(name)'s saved login couldn't be renewed right now (\(state.status[key]?.error ?? "no reply")). Nothing was written — retry in a moment."
+    }
+
+    /// Why a saved Codex login the vendor refused isn't switched to.
+    static func refusedLogin(_ envelope: VaultEnvelope) -> String {
+        let name = envelope.label.isEmpty ? "That account" : envelope.label
+        return "\(name)'s saved login was refused by OpenAI. Sign in with Codex as \(name) and save it again. Nothing was written."
+    }
+
+    /// Whether the app last saw the vendor refuse this very copy (`readings.json`, keyed by its payload's digest).
+    static func isRefused(_ envelope: VaultEnvelope, in file: URL?) -> Bool {
+        let digest = sha256Hex(Data(envelope.payload.utf8)), key = AccountKey(tool: envelope.tool, id: envelope.identity.fileID)
+        return records(file).contains { $0.key == key && $0.needsSignIn == digest }
+    }
+
     /// Readies `list`'s own saved copy of `key` for an automatic switch: renewed when its token is due (flagged when the
     /// vendor refuses it), then read through it unless its minimum gap or a backoff holds. Ready only once a reading came
     /// through this very copy: a fetch it joined, or one through another profile's copy, proves nothing about it.

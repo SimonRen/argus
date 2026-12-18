@@ -490,7 +490,7 @@ fileprivate final class Fixture: @unchecked Sendable {
         try f.box.write("codex/sessions/s1.jsonl", "{\"x\":1}\n")
         let others = ["config.toml", "sessions/s1.jsonl"].map { try? Data(contentsOf: f.box.codexHome.appending(path: $0)) }
         let outcome = await f.switcher().switchTo(target)
-        #expect(outcome == .switched(notice: "Codex now signs in as b@example.com.", daemonRunning: false))
+        #expect(outcome == .switched(notice: "Codex now signs in as b@example.com. Any Codex session that still has the previous account asks to sign in again; reopen it.", daemonRunning: false))
         #expect(try Data(contentsOf: f.authURL) == utf8(codexAuth("b")))
         #expect((try FileManager.default.attributesOfItem(atPath: f.authURL.path))[.posixPermissions] as? Int == 0o600)
         #expect(["config.toml", "sessions/s1.jsonl"].map { try? Data(contentsOf: f.box.codexHome.appending(path: $0)) } == others)
@@ -550,13 +550,12 @@ fileprivate final class Fixture: @unchecked Sendable {
         #expect(f.box.violations.isEmpty)
     }
 
-    @Test(arguments: [SwitchStep.writeCodexAuth, .verify])
-    func `REQ/F03-AC-3.c10 a failed Codex step restores auth.json`(step: SwitchStep) async throws {
+    @Test func `REQ/F03-AC-3.c10 a failed Codex write leaves auth.json as it was`() async throws {
         let f = try Fixture()
         try f.seedCodex("b")
         let target = try await f.saveLive(.codex)
         try f.seedCodex("a")
-        let outcome = await f.switcher(faults: SwitchFaults(failAt: step)).switchTo(target)
+        let outcome = await f.switcher(faults: SwitchFaults(failAt: .writeCodexAuth)).switchTo(target)
         #expect(outcome == .failed("Switch failed — Codex still uses a@example.com"))
         #expect(try Data(contentsOf: f.authURL) == utf8(codexAuth("a")))
         guard case .valid(let kept) = await f.vault.entries(.default(.codex)).first(where: { $0.id != target.id }) else { Issue.record("no kept entry"); return }
@@ -617,15 +616,48 @@ fileprivate final class Fixture: @unchecked Sendable {
         #expect(try Data(contentsOf: f.configURL) == configBefore)
     }
 
-    @Test func `REQ/F03-AC-3.c11 an identity read back that is not the target fails the switch and restores`() async throws {
+    @Test func `REQ/F03-AC-3.c11 a Codex login written over the switch is kept and saved back, never undone`() async throws {
         let f = try Fixture()
         try f.seedCodex("b")
         let target = try await f.saveLive(.codex)
         try f.seedCodex("a")
         let authURL = f.authURL
         let faults = SwitchFaults(beforeVerify: { try? Data(codexAuth("c").utf8).write(to: authURL) })
-        #expect(await f.switcher(faults: faults).switchTo(target) == .failed("Switch failed — Codex still uses a@example.com"))
-        #expect(try Data(contentsOf: f.authURL) == utf8(codexAuth("a")))
+        #expect(await f.switcher(faults: faults).switchTo(target)
+                == .failed("Switch failed — Codex's login changed during the switch, so it now uses c@example.com. Nothing was undone."))
+        #expect(try Data(contentsOf: f.authURL) == utf8(codexAuth("c")))
+        let saved = await f.vault.entries(.default(.codex)).compactMap { if case .valid(let e) = $0 { e.payloadBytes } else { nil } }
+        #expect(saved.contains(utf8(codexAuth("c"))))
+    }
+
+    @Test func `REQ/F03-AC-3.c11 Codex renewing the outgoing login mid-switch is saved back, then the switch goes through`() async throws {
+        let f = try Fixture()
+        try f.seedCodex("b")
+        let target = try await f.saveLive(.codex)
+        try f.seedCodex("a")
+        let outgoing = try await f.saveLive(.codex)
+        let renewed = codexAuth("a").replacingOccurrences(of: "test-refresh-a", with: "test-refresh-a2")
+        let authURL = f.authURL
+        let faults = SwitchFaults(beforeCodexCheck: {
+            if (try? Data(contentsOf: authURL)) == utf8(codexAuth("a")) { try? Data(renewed.utf8).write(to: authURL) }
+        })
+        guard case .switched = await f.switcher(faults: faults).switchTo(target) else { Issue.record("not switched"); return }
+        #expect(try Data(contentsOf: f.authURL) == utf8(codexAuth("b")))
+        guard case .valid(let entry) = await f.vault.entry(.default(.codex), id: outgoing.id) else { Issue.record("entry gone"); return }
+        #expect(entry.payloadBytes == utf8(renewed))
+    }
+
+    @Test func `REQ/F03-AC-3.c11 another Codex login written mid-switch refuses it and is left in place`() async throws {
+        let f = try Fixture()
+        try f.seedCodex("b")
+        let target = try await f.saveLive(.codex)
+        try f.seedCodex("a")
+        let authURL = f.authURL
+        let faults = SwitchFaults(beforeCodexCheck: { try? Data(codexAuth("c").utf8).write(to: authURL) })
+        #expect(await f.switcher(faults: faults).switchTo(target) == .refused("Codex's login changed during the switch. Nothing was written — retry in a moment."))
+        #expect(try Data(contentsOf: f.authURL) == utf8(codexAuth("c")))
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: f.box.codexHome.path).filter { $0.hasSuffix(".tmp") }
+        #expect(leftovers.isEmpty)
     }
 
     // MARK: F03-AC-3.c13
@@ -661,10 +693,10 @@ fileprivate final class Fixture: @unchecked Sendable {
         let daemon = "77 /opt/homebrew/bin/codex app-server --managed-daemon"
         let desktop = "501 /Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex -c features.code_mode_host=true app-server --analytics-default-enabled"
         let cases: [([String], SwitchOutcome)] = [
-            ([daemon], .switched(notice: "Codex now signs in as b@example.com.", daemonRunning: true)),
-            ([desktop], .switched(notice: "Codex now signs in as b@example.com. The running Codex desktop app still uses the previous account.", daemonRunning: false)),
-            ([daemon, desktop], .switched(notice: "Codex now signs in as b@example.com. The running Codex desktop app still uses the previous account.", daemonRunning: true)),
-            ([], .switched(notice: "Codex now signs in as b@example.com.", daemonRunning: false)),
+            ([daemon], .switched(notice: "Codex now signs in as b@example.com. Any Codex session that still has the previous account asks to sign in again; reopen it.", daemonRunning: true)),
+            ([desktop], .switched(notice: "Codex now signs in as b@example.com. Any Codex session that still has the previous account asks to sign in again; reopen it. The running Codex desktop app still has the previous account: quit and reopen it.", daemonRunning: false)),
+            ([daemon, desktop], .switched(notice: "Codex now signs in as b@example.com. Any Codex session that still has the previous account asks to sign in again; reopen it. The running Codex desktop app still has the previous account: quit and reopen it.", daemonRunning: true)),
+            ([], .switched(notice: "Codex now signs in as b@example.com. Any Codex session that still has the previous account asks to sign in again; reopen it.", daemonRunning: false)),
         ]
         for (lines, expected) in cases {
             let f = try Fixture()
@@ -810,12 +842,12 @@ fileprivate final class Fixture: @unchecked Sendable {
         try f.seedCodex("a")
         try f.box.write("codex-work/auth.json", codexAuth("c"))
         let lines = ["77 /opt/homebrew/bin/codex app-server --managed-daemon"]
-        #expect(await f.switcher(lines: lines).switchTo(target, in: work) == .switched(notice: "Codex (Work) now signs in as b@example.com.", daemonRunning: false))
+        #expect(await f.switcher(lines: lines).switchTo(target, in: work) == .switched(notice: "Codex (Work) now signs in as b@example.com. Any Codex session that still has the previous account asks to sign in again; reopen it.", daemonRunning: false))
         #expect(await liveKey(f, work) == "codex:b@example.com:acct-b")
         #expect(await f.liveKey(.codex) == "codex:a@example.com:acct-a")
         try f.box.write("codex-work/app-server-daemon/daemon.pid", #"{"pid":77,"processStartTime":"x"}"#)
         let kept = AccountKey(tool: .codex, id: Identity.codex(email: "c@example.com", accountID: "acct-c", refreshToken: nil).fileID)
-        #expect(await f.switcher(lines: lines).switchTo(kept, in: work) == .switched(notice: "Codex (Work) now signs in as c@example.com.", daemonRunning: true))
+        #expect(await f.switcher(lines: lines).switchTo(kept, in: work) == .switched(notice: "Codex (Work) now signs in as c@example.com. Any Codex session that still has the previous account asks to sign in again; reopen it.", daemonRunning: true))
     }
 
     @Test func `REQ/F09-AC-9.c2 a Codex home's daemon is the one its daemon.pid records; without one only the default home takes any`() throws {
@@ -853,6 +885,6 @@ fileprivate final class Fixture: @unchecked Sendable {
         // The desktop app runs from the default home, so a named context's switch doesn't mention it.
         let desktop = "90 /Applications/Codex.app/Contents/Resources/codex app-server"
         #expect(await f.switcher(lines: [desktop]).switchTo(target, in: work, alongside: [.default(.codex), work])
-            == .switched(notice: "Codex (Work) now signs in as b@example.com.", daemonRunning: false))
+            == .switched(notice: "Codex (Work) now signs in as b@example.com. Any Codex session that still has the previous account asks to sign in again; reopen it.", daemonRunning: false))
     }
 }
