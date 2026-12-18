@@ -146,6 +146,8 @@ struct ManagerView: View {
 
     /// A tool's context rows, which reorder by drag where the system offers it (macOS 27); each tool is its own container.
     @ViewBuilder private func contextRows(_ tool: Tool, _ t: Theme) -> some View {
+        // The reorder API is in the macOS 27 SDK (Swift 6.4); an older SDK, such as CI's, builds the plain list.
+        #if compiler(>=6.4)
         if #available(macOS 27, *) {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(state.contexts(tool), id: \.self) { sidebarRow($0, t) }.reorderable()
@@ -163,6 +165,9 @@ struct ManagerView: View {
         } else {
             ForEach(state.contexts(tool), id: \.self) { sidebarRow($0, t) }
         }
+        #else
+        ForEach(state.contexts(tool), id: \.self) { sidebarRow($0, t) }
+        #endif
     }
 
     private func sidebarRow(_ context: ToolContext, _ t: Theme) -> some View {
