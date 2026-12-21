@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-21
+
 ### Changed
 
 - Plans show their current names: a Claude Max 20x account reads Ultra (Max 5x stays Max), and Codex Pro accounts read Pro 100, Pro 200 or Pro 500. A saved account's plan now follows its latest saved login, so an upgrade shows up without saving it again.
