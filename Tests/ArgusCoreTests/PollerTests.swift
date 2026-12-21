@@ -504,7 +504,7 @@ fileprivate final class Concurrency: @unchecked Sendable {
         let live = try #require(accounts.first { $0.key == testKey(a) })
         #expect(live.isLive && !live.isSaved && live.flag == .ok && live.reading != nil && live.label == "a@example.com")
         let saved = try #require(accounts.first { $0.key == testKey(b) })
-        #expect(!saved.isLive && saved.isSaved && saved.kept && saved.plan == "pro")
+        #expect(!saved.isLive && saved.isSaved && saved.kept && saved.plan == "max")   // the saved bytes' plan, not the one stored at save
         #expect(accounts.first { $0.key == testKey(c) }?.flag == .incomplete)
         #expect(accounts.first { $0.key.id == bad }?.flag == .unreadable)
         #expect(rig.state.snapshot(.default(.claude)).live == .signedIn(a))

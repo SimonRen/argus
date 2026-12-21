@@ -70,7 +70,7 @@ public struct AccountRow: Sendable, Equatable, Identifiable {
     public let email: String
     /// The email before its @: what the popover row shows.
     public let name: String
-    /// Upper case: "MAX", "PRO".
+    /// The plan's current name, upper case: "MAX", "ULTRA", "PRO 200".
     public let plan: String?
     /// Its allowance request is in flight: the row's refresh arrow spins.
     public let isFetching: Bool
@@ -98,7 +98,7 @@ public struct AccountRow: Sendable, Equatable, Identifiable {
         email = account.label.isEmpty ? "Unknown account" : account.label
         let local = email.prefix { $0 != "@" }
         name = local.isEmpty ? email : String(local)
-        plan = account.plan?.uppercased()
+        plan = account.plan.map { Self.planName(account.key.tool, $0).uppercased() }
         isFetching = account.fetching
         error = account.error
         retryAt = account.retryAt
@@ -159,6 +159,11 @@ public struct AccountRow: Sendable, Equatable, Identifiable {
         default: nil
         }
         removeEnabled = account.isSaved && pending == nil
+    }
+
+    /// Codex's plan codes predate the Pro tiers' names: "prolite", "pro" and "promax" are sold as Pro 100, Pro 200 and Pro 500.
+    static func planName(_ tool: Tool, _ code: String) -> String {
+        tool == .codex ? ["prolite": "pro 100", "pro": "pro 200", "promax": "pro 500"][code] ?? code : code
     }
 
     /// The line under the popover name: the plan, then "live" for the live account ("Max · live").

@@ -72,7 +72,7 @@ public struct ClaudeTool: ToolAdapter {
         let identity = Identity.claude(email: after.value?["emailAddress"] as? String,
                                        organizationUuid: after.value?["organizationUuid"] as? String,
                                        refreshToken: tokens.refreshToken)
-        return .signedIn(LiveLogin(identity: identity, plan: nonEmpty(oauth["subscriptionType"]), label: identity.email ?? "",
+        return .signedIn(LiveLogin(identity: identity, plan: loginPlan(.claude, bytes: bytes), label: identity.email ?? "",
                                    bytes: bytes, tokens: tokens, clientID: nil, claudeAccount: after.bytes, accountID: nil))
     }
 }

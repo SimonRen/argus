@@ -189,7 +189,7 @@ extension ToolSnapshot {
             let key = AccountKey(tool: tool, id: entry.id)
             switch entry {
             case .valid(let e):
-                return account(key, label: e.label, plan: e.plan, isLive: key.id == liveID, isSaved: true, kept: e.kept,
+                return account(key, label: e.label, plan: e.currentPlan, isLive: key.id == liveID, isSaved: true, kept: e.kept,
                                derived: e.identity.isComplete ? .ok : .incomplete)
             case .unreadable:
                 return account(key, label: "", plan: nil, isLive: key.id == liveID, isSaved: true, kept: false, derived: .unreadable)

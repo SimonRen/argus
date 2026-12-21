@@ -253,6 +253,10 @@ fileprivate func card(_ s: ToolSnapshot, expanded: Bool = false) -> ToolCard {
         let live = AccountRowProbe(account("jmulro@gmail.com", live: true)).row
         #expect(live.name == "jmulro" && live.email == "jmulro@gmail.com" && live.subtitle == "Pro · live")
         #expect(AccountRowProbe(account("other@gmail.com")).row.subtitle == "Pro")
+        let codex = { (code: String) in AccountRowProbe(AccountSnapshot(key: AccountKey(tool: .codex, id: code), label: "c@example.com", plan: code,
+            isLive: false, isSaved: true, kept: false, flag: .ok, reading: nil, stale: false)).row }
+        #expect(codex("prolite").subtitle == "Pro 100" && codex("pro").plan == "PRO 200" && codex("promax").subtitle == "Pro 500")
+        #expect(codex("plus").subtitle == "Plus")
         #expect(AccountRowProbe(account("")).row.name == "Unknown account")
         #expect(AccountRowProbe(account("@example.com")).row.name == "@example.com")
     }

@@ -70,7 +70,7 @@ public struct CodexTool: ToolAdapter {
         let auth = claims["https://api.openai.com/auth"] as? [String: Any] ?? [:]
         let accountID = nonEmpty(tokenJSON["account_id"]) ?? nonEmpty(auth["chatgpt_account_id"])
         let identity = Identity.codex(email: claims["email"] as? String, accountID: accountID, refreshToken: tokens.refreshToken)
-        return .signedIn(LiveLogin(identity: identity, plan: nonEmpty(auth["chatgpt_plan_type"]), label: identity.email ?? "",
+        return .signedIn(LiveLogin(identity: identity, plan: loginPlan(.codex, bytes: bytes), label: identity.email ?? "",
                                    bytes: bytes, tokens: tokens, clientID: nil, claudeAccount: nil, accountID: accountID))
     }
 }

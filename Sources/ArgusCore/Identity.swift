@@ -192,6 +192,23 @@ func nonEmpty(_ value: Any?) -> String? {
     return s
 }
 
+/// The subscription a login's bytes carry. Claude: `subscriptionType`, except "max" on the 20x tier is "ultra" (Anthropic
+/// renamed Max 20x to Ultra; Max 5x is plain Max). Codex: the id_token's `chatgpt_plan_type`. agy: nil.
+public func loginPlan(_ tool: Tool, bytes: Data) -> String? {
+    guard let json = jsonObject(bytes) else { return nil }
+    switch tool {
+    case .claude:
+        let oauth = json["claudeAiOauth"] as? [String: Any] ?? [:]
+        guard let plan = nonEmpty(oauth["subscriptionType"]) else { return nil }
+        return plan == "max" && (oauth["rateLimitTier"] as? String)?.hasSuffix("_20x") == true ? "ultra" : plan
+    case .codex:
+        let claims = nonEmpty((json["tokens"] as? [String: Any])?["id_token"]).flatMap(jwtClaims)
+        return nonEmpty((claims?["https://api.openai.com/auth"] as? [String: Any])?["chatgpt_plan_type"])
+    case .agy:
+        return nil
+    }
+}
+
 /// A JWT's claims; base64url without padding, padded accepted.
 func jwtClaims(_ token: String) -> [String: Any]? {
     let parts = token.split(separator: ".", omittingEmptySubsequences: false)

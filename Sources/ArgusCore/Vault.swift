@@ -26,6 +26,9 @@ public struct VaultEnvelope: Codable, Sendable, Equatable {
 
     public var payloadBytes: Data? { Data(base64Encoded: payload) }
 
+    /// The plan the saved bytes carry now (a sync-back or renewal keeps them current), else the one from the first save.
+    public var currentPlan: String? { payloadBytes.flatMap { loginPlan(tool, bytes: $0) } ?? plan }
+
     func with(payload: String, generation: Int, capturedAt: Date, origin: VaultOrigin, kept: Bool) -> VaultEnvelope {
         VaultEnvelope(v: v, tool: tool, identity: identity, identityKey: identityKey, label: label, plan: plan,
                       claudeAccount: claudeAccount, accountID: accountID, payload: payload, generation: generation,

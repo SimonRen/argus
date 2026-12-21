@@ -47,7 +47,7 @@ fileprivate final class ConfigChangingSecurity: SecurityRunning, @unchecked Send
 @Suite struct LiveLoginTests {
     // MARK: Claude
 
-    @Test func `REQ/F01-AC-1.c1 Claude identity is the lowercased email and organization, plan the subscription type`() async throws {
+    @Test func `REQ/F01-AC-1.c1 Claude identity is the lowercased email and organization, plan the subscription type, Ultra on the 20x tier`() async throws {
         let box = try TestSandbox()
         let config = claudeConfig(aliceAccount)
         try box.write("home/.claude.json", config)
@@ -56,7 +56,8 @@ fileprivate final class ConfigChangingSecurity: SecurityRunning, @unchecked Send
         #expect(login.identity == .claude(email: "alice@example.com", organizationUuid: "org-1", refreshToken: "test-refresh-1"))
         #expect(login.identity.isComplete)
         #expect(login.identity.key == "claude:alice@example.com:org-1")
-        #expect(login.plan == "max")
+        #expect(login.plan == "ultra")
+        #expect(loginPlan(.claude, bytes: utf8(claudeItem.replacingOccurrences(of: "_20x", with: "_5x"))) == "max")
         #expect(login.label == "alice@example.com")
         #expect(login.bytes == utf8(claudeItem))
         #expect(login.claudeAccount == utf8(aliceAccount))
