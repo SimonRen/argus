@@ -272,7 +272,8 @@ fileprivate func agyInner(_ envelope: VaultEnvelope?) -> [String: Any]? {
         let rig = try PollerRig(renewing: true) { request in isTokenRequest(request) ? .json(400, #"{"error":"invalid_grant"}"#) : okReply(request) }
         let key = try await rig.save(testLogin(.codex, "b", expiry: soon))
         #expect(await rig.poller.readyToSwitch(key, in: .default(.codex))
-                == "b@example.com's saved login was refused by OpenAI. Sign in with Codex as b@example.com and save it again. Nothing was written.")
+                == "b@example.com's saved login was refused by OpenAI. Nothing was written. To sign in again, first move auth.json out of the Codex folder, "
+                + "as codex login revokes the account signed in there; then sign in as b@example.com and save it.")
         #expect(rig.state.status[key]?.flag == .needsSignIn)
         // Refused for good: asked again, nothing is sent.
         let sent = rig.tokenRequests.count
@@ -288,6 +289,26 @@ fileprivate func agyInner(_ envelope: VaultEnvelope?) -> [String: Any]? {
         let before = busy.tokenRequests.count
         #expect(await busy.poller.readyToSwitch(fresh, in: .default(.codex)) == nil)
         #expect(busy.tokenRequests.count == before)
+    }
+
+    /// `codex login` revokes the account it replaces, so a saved copy can be dead days before its token expires.
+    @Test func `REQ/F04-AC-4.c9 a manual Codex switch tries a target that isn't due, and only a refusal holds it`() async throws {
+        func ready(_ usage: TestHTTPStub.Reply, _ grant: TestHTTPStub.Reply = .json(500, "")) async throws -> (why: String?, flag: AccountFlag?, grants: Int) {
+            let rig = try PollerRig(renewing: true) { isTokenRequest($0) ? grant : usage }
+            let key = try await rig.save(testLogin(.codex, "b"))
+            let why = await rig.poller.readyToSwitch(key, in: .default(.codex))
+            return (why, rig.state.status[key]?.flag, rig.tokenRequests.count)
+        }
+        let revoked = try await ready(.json(401, "{}"), .json(401, #"{"error":{"code":"refresh_token_invalidated"}}"#))
+        #expect(revoked.why?.hasPrefix("b@example.com's saved login was refused by OpenAI.") == true && revoked.flag == .needsSignIn)
+        let unsure = try await ready(.json(401, "{}"), .json(503, "busy"))
+        #expect(unsure.why?.contains("couldn't be renewed right now (HTTP 503)") == true && unsure.flag == .ok)
+        let renewed = try await ready(.json(401, "{}"), .json(200, #"{"access_token":"new","refresh_token":"new-refresh"}"#))
+        #expect(renewed.why == nil && renewed.grants == 1)
+        for reply in [TestHTTPStub.Reply.json(200, codexUsageOK), .json(429, "{}"), .json(503, "busy"), .fail(.notConnectedToInternet)] {
+            let open = try await ready(reply)
+            #expect(open.why == nil && open.grants == 0)
+        }
     }
 
     // MARK: F04-AC-4.c10

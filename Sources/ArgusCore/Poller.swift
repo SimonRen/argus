@@ -432,6 +432,8 @@ public struct TaskSleeper: Sleeper {
     /// Before a manual Codex switch: nil when `list`'s copy of `key` may go live, else why not. A copy the vendor refused
     /// is turned away, and one whose access token is due is renewed first: when a renewal's reply was lost after OpenAI
     /// rotated the token, that copy is spent, and this renewal finds out instead of Codex signing out after the switch.
+    /// One that isn't due is tried with OpenAI, since `codex login` revokes the account it replaces, saved copy included:
+    /// a 401 is settled by a renewal. No verdict (offline, a 429, a server error) doesn't hold the switch.
     public func readyToSwitch(_ key: AccountKey, in list: ToolContext) async -> String? {
         guard case .valid(var envelope)? = await vault.entry(list, id: key.id) else { return nil }
         let name = envelope.label.isEmpty ? "That account" : envelope.label
@@ -439,8 +441,23 @@ public struct TaskSleeper: Sleeper {
         guard state.status[key]?.flag != .needsSignIn else { return refused }
         guard let renewer else { return nil }
         var tokens = envelope.payloadBytes.flatMap { tokenSet(key.tool, bytes: $0) }
-        guard tokens?.accessToken == nil || (tokens?.accessTokenExpiry ?? .distantFuture) < now().addingTimeInterval(300) else { return nil }
-        if await renew(key, list, .nearExpiry(accessToken: tokens?.accessToken ?? ""), renewer, &envelope, &tokens) { return nil }
+        var trigger = RenewalTrigger.nearExpiry(accessToken: tokens?.accessToken ?? "")
+        if let token = tokens?.accessToken, (tokens?.accessTokenExpiry ?? .distantFuture) >= now().addingTimeInterval(300) {
+            // An account live in some profile is its tool's to renew, and one backed off isn't asked again.
+            guard state.liveContexts(key).isEmpty, state.rateLimitedUntil[key].map({ $0 <= now() }) ?? true else { return nil }
+            // Not paced: the owner is waiting, and a batch may have a queue ahead.
+            lastAttempt[key] = now()
+            let result = await fetcher.fetch(key.tool, accountKey: key.id, accessToken: token, accountID: envelope.accountID, command: command(key, in: list))
+            guard result == .unauthorized else {
+                switch result {
+                case .reading, .rateLimited: apply(result, to: key)
+                default: break
+                }
+                return nil
+            }
+            trigger = .unauthorized(accessToken: token)
+        }
+        if await renew(key, list, trigger, renewer, &envelope, &tokens) { return nil }
         if state.status[key]?.flag == .needsSignIn { return refused }
         return "\(name)'s saved login couldn't be renewed right now (\(state.status[key]?.error ?? "no reply")). Nothing was written — retry in a moment."
     }
@@ -448,7 +465,7 @@ public struct TaskSleeper: Sleeper {
     /// Why a saved Codex login the vendor refused isn't switched to.
     static func refusedLogin(_ envelope: VaultEnvelope) -> String {
         let name = envelope.label.isEmpty ? "That account" : envelope.label
-        return "\(name)'s saved login was refused by OpenAI. Sign in with Codex as \(name) and save it again. Nothing was written."
+        return "\(name)'s saved login was refused by OpenAI. Nothing was written. To sign in again, first move auth.json out of the Codex folder, as codex login revokes the account signed in there; then sign in as \(name) and save it."
     }
 
     /// Whether the app last saw the vendor refuse this very copy (`readings.json`, keyed by its payload's digest).

@@ -6,6 +6,11 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+### Fixed
+
+- Switching to a saved Codex account checks it with OpenAI first, so one whose sign-in was revoked is turned away and marked Needs sign-in instead of leaving Codex signed out.
+- The Codex sign-in advice now says to move `auth.json` aside before signing in to another account: `codex login` revokes the account it replaces, and its saved copy with it.
+
 ## [0.12.0] - 2026-12-25
 
 ### Added

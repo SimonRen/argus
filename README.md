@@ -54,7 +54,9 @@ Or build from source (below) and run `make install`.
 
 1. Sign in with each tool as usual (`claude`, `codex`, `agy`).
 2. Open Argus from the menu bar and choose **Save login** on the banner, or **Save current login** in the manager.
-3. To add another account, sign in to it with the tool — without signing out first — and save again.
+3. To add another account, sign in to it with the tool, without signing out first, and save again. For Codex, save the
+   current account and move its login aside before signing in, because `codex login` revokes the account it replaces,
+   the saved copy included: `mv ~/.codex/auth.json ~/.codex/auth.json.bak && codex login`. Then delete the `.bak` file.
 4. **Switch** any saved account to make it the tool's live login.
 
 ## Command line

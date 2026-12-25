@@ -229,7 +229,7 @@ import ArgusCore
     // MARK: F07-AC-7.c9
 
     @Test func `REQ/F07-AC-7.c9 the table ends with how to add an account`() {
-        #expect(ManagerText.emptyHint(.codex) == "Sign in with Codex as usual, then choose Save current login to keep it here.")
+        #expect(ManagerText.emptyHint(.codex).hasPrefix("Sign in with Codex as usual, then choose Save current login to keep it here. Before signing in to another"))
         #expect(ManagerText.emptyHint(.agy) == "Sign in with Antigravity CLI as usual, then choose Save current login to keep it here.")
     }
 

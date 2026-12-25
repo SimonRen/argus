@@ -76,5 +76,7 @@ public enum ManagerText {
 
     public static func emptyHint(_ tool: Tool) -> String {
         "Sign in with \(tool.displayName) as usual, then choose Save current login to keep it here."
+            // `codex login` logs the account it replaces out first, which revokes its saved copy too.
+            + (tool == .codex ? " Before signing in to another account, move auth.json out of the Codex folder: codex login revokes the account signed in there." : "")
     }
 }
