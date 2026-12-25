@@ -16,15 +16,19 @@ public protocol SecurityRunning: Sendable {
 /// The real `security` tool, run as a child process with a watchdog.
 public struct SecurityCLI: SecurityRunning {
     let executable: URL
+    /// The child's environment; nil inherits this process's.
+    let environment: [String: String]?
 
-    public init(executable: URL = URL(fileURLWithPath: "/usr/bin/security")) {
+    public init(executable: URL = URL(fileURLWithPath: "/usr/bin/security"), environment: [String: String]? = nil) {
         self.executable = executable
+        self.environment = environment
     }
 
     public func run(arguments: [String], stdin: Data?, timeout: Duration) async -> SecurityOutcome {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
+        if let environment { process.environment = environment }
         let out = Pipe(), err = Pipe()
         process.standardOutput = out
         process.standardError = err

@@ -145,14 +145,19 @@ public struct HTTPClient: Sendable {
     public static let defaultTimeout: TimeInterval = 15
     let session: URLSession
     let timeout: TimeInterval
+    /// The owner's command to send through, when one is set.
+    let route: CommandRoute?
 
-    public init(session: URLSession, timeout: TimeInterval = HTTPClient.defaultTimeout) {
+    public init(session: URLSession, timeout: TimeInterval = HTTPClient.defaultTimeout, route: CommandRoute? = nil) {
         self.session = session
         self.timeout = timeout
+        self.route = route
     }
 
-    /// The request is cancelled after `timeout` → `.timedOut`.
+    /// The request is cancelled after `timeout` → `.timedOut`. With a command set it goes through that only, never
+    /// directly, even when the command fails.
     public func send(_ request: URLRequest) async -> HTTPOutcome {
+        if let route, let words = route.words { return await route.send(request, through: words, timeout: timeout) }
         let session = session, timeout = timeout
         return await withTaskGroup(of: HTTPOutcome.self) { group in
             group.addTask {

@@ -6,6 +6,10 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+### Added
+
+- Settings has "Send requests through" for networks that require a proxy command: with `corp-proxy` there, usage and sign-in renewal requests run as `corp-proxy curl …`. Environment values can go first (`NAME=value corp-proxy`). Empty, the default, sends them directly as before.
+
 ### Changed
 
 - Argus asks for allowances less often. The accounts in use refresh every 7, 10 or 15 minutes (7 by default; a 3 or 5 minute setting becomes 7). Other saved accounts refresh about every 30 minutes instead of every time, sooner when their last refresh failed, a limit has reset since, or Argus was relaunched. The refresh buttons work as before.

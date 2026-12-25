@@ -39,6 +39,8 @@ struct SettingsView: View {
     let commandLineTool: CommandLineTool
     let updater: Updater
     @Environment(\.colorScheme) private var scheme
+    @AppStorage(CommandRoute.key) private var requestCommand = ""
+    @State private var commandDraft = UserDefaults.standard.string(forKey: CommandRoute.key) ?? ""
 
     var body: some View {
         let t = Theme(scheme)
@@ -72,6 +74,21 @@ struct SettingsView: View {
             card(t) {
                 row(height: 56) {
                     VStack(alignment: .leading, spacing: 3) {
+                        Text("Send requests through").font(.system(size: 13, weight: .medium))
+                        Text("A command put before curl for usage and sign-in renewal requests. Empty sends them directly.")
+                            .font(.system(size: 11.5)).foregroundStyle(t.ter).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    TextField("Send requests through", text: $commandDraft, prompt: Text("corp-proxy"))
+                        .textFieldStyle(.roundedBorder).labelsHidden().autocorrectionDisabled().frame(width: 150)
+                        .onSubmit { applyCommand() }
+                        .help("For example corp-proxy, or NAME=value corp-proxy")
+                    Button("Apply") { applyCommand() }.disabled(commandDraft == requestCommand)
+                }
+            }
+            card(t) {
+                row(height: 56) {
+                    VStack(alignment: .leading, spacing: 3) {
                         Text("Command-line tool").font(.system(size: 13, weight: .medium))
                         Text(commandLineTool.text).font(.system(size: 11.5))
                             .foregroundStyle(commandLineTool.problem == nil ? t.ter : t.deadText).fixedSize(horizontal: false, vertical: true)
@@ -102,6 +119,12 @@ struct SettingsView: View {
         .foregroundStyle(t.text)
         .background(t.win)
         .onAppear { commandLineTool.refresh() }
+    }
+
+    /// Kept only once applied, so a poll never runs a half-typed command.
+    private func applyCommand() {
+        commandDraft = commandDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        requestCommand = commandDraft
     }
 
     /// Per-tool switches, the threshold, model windows and the Codex restart (F-11).
