@@ -33,7 +33,7 @@ fileprivate struct Wrapper {
         let wrapper = try Wrapper(curl: #"printf '%s\n200\n' '{"five_hour":{"utilization":10}}'"#)
         guard case .reading(let reading) = await fetch(wrapper, stub, "REGION=eu  corp-proxy") else { Issue.record("no reading"); return }
         #expect(reading.groups.first?.fiveHour?.used == 10)
-        #expect(wrapper.text("calls") == "eu|curl --config -\n")
+        #expect(wrapper.text("calls") == "eu|curl -q --config -\n")
         let config = try #require(wrapper.text("config"))
         #expect(config.contains(#"url = "https://api.anthropic.com/api/oauth/usage""#))
         #expect(config.contains(#"header = "Authorization: Bearer secret-token""#))

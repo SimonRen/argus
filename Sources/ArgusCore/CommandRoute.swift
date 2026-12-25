@@ -14,8 +14,9 @@ public struct CommandRoute: Sendable {
 
     func send(_ request: URLRequest, through command: String, timeout: TimeInterval) async -> HTTPOutcome {
         let words = command.split(whereSeparator: \.isWhitespace).map(String.init)
+        // -q, which must come first, skips ~/.curlrc: an `insecure` or `verbose` there must not touch requests with tokens.
         // Curl's own limit ends it first; killing the wrapper could leave curl running.
-        let outcome = await runner.run(arguments: words + ["curl", "--config", "-"], stdin: Data(Self.config(request, timeout: timeout).utf8),
+        let outcome = await runner.run(arguments: words + ["curl", "-q", "--config", "-"], stdin: Data(Self.config(request, timeout: timeout).utf8),
                                        timeout: .seconds(timeout + 2))
         let name = words.first { !$0.contains("=") } ?? "curl"
         switch outcome {
