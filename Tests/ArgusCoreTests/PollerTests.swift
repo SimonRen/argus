@@ -44,7 +44,7 @@ fileprivate final class Concurrency: @unchecked Sendable {
         let rig = try PollerRig(live: [.claude: [.signedIn(testLogin(.claude, "a"))]])
         rig.poller.start()
         #expect(await eventually { rig.sleeper.durations.count == 1 })
-        #expect(rig.sleeper.durations == [.seconds(300)])
+        #expect(rig.sleeper.durations == [.seconds(420)])
         #expect(rig.tags == ["a"])
         rig.poller.stop()
     }
@@ -56,6 +56,41 @@ fileprivate final class Concurrency: @unchecked Sendable {
         await rig.poller.runBatch()
         let savedOrder = logins.filter { $0.label != "r@example.com" }.sorted { $0.identity.fileID < $1.identity.fileID }.map { String($0.label.prefix(1)) }
         #expect(rig.tags == ["r"] + savedOrder)
+    }
+
+    @Test func `REQ/F04-AC-4.c4 a saved account live nowhere is read every 30 min, the live one every batch`() async throws {
+        let rig = try PollerRig(live: [.claude: [.signedIn(testLogin(.claude, "a"))]])
+        try await rig.save(testLogin(.claude, "b"))
+        for _ in 0..<5 {   // 0, 7, 14, 21 and 28 min
+            await rig.poller.runBatch()
+            rig.clock.advance(420)
+        }
+        #expect(rig.count("a") == 5 && rig.count("b") == 2)
+    }
+
+    @Test func `REQ/F04-AC-4.c4 a saved account is read sooner after a failure, a window's reset, or a wake with auto-switch on`() async throws {
+        let resetting = #"{"five_hour":{"utilization":90,"resets_at":"\#(ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: 1_790_000_000 + 1000)))"}}"#
+        let replies = ReplyScript([.json(503, "busy"), .json(200, resetting), .json(200, claudeUsageOK), .json(200, claudeUsageOK)])
+        let rig = try PollerRig { _ in replies.next() }
+        try await rig.save(testLogin(.claude, "b"))
+        let cmds = AccountCommands(state: rig.state, poller: rig.poller, vault: rig.vault, tools: Tool.allCases.map { rig.tools[$0]! },
+                                   switcher: Switcher(env: rig.box.env, vault: rig.vault, processes: ProcessListing { [] }))
+        let auto = AutoSwitcher(state: rig.state, poller: rig.poller, commands: cmds, now: rig.clock.closure)
+        let start = rig.clock.now
+        func batch(at seconds: TimeInterval) async -> Int {
+            rig.clock.advance(start.addingTimeInterval(seconds).timeIntervalSince(rig.clock.now))
+            await rig.poller.runBatch()
+            return rig.count("b")
+        }
+        #expect(await batch(at: 0) == 1)
+        #expect(await batch(at: 420) == 2)    // failed last time
+        #expect(await batch(at: 840) == 2)
+        #expect(await batch(at: 1260) == 3)   // its 5-hour window reset at 1000 s
+        rig.clock.advance(40)
+        auto.didWake()
+        #expect(await batch(at: 1680) == 3)   // auto-switch is off
+        auto.setEnabled(.claude, true)
+        #expect(await batch(at: 1700) == 4)
     }
 
     // MARK: F04-AC-4.c5
@@ -342,21 +377,17 @@ fileprivate final class Concurrency: @unchecked Sendable {
             return (rig.pacer.durations, rig.sleeper.durations)
         }
         let low = try await run { $0.lowerBound }, high = try await run { $0.upperBound }
-        #expect(low.gaps == [.seconds(3), .seconds(3)] && low.sleeps == [.seconds(270)])
-        #expect(high.gaps == [.seconds(10), .seconds(10)] && high.sleeps == [.seconds(330)])
+        #expect(low.gaps == [.seconds(3), .seconds(3)] && low.sleeps == [.seconds(378)])
+        #expect(high.gaps == [.seconds(10), .seconds(10)] && high.sleeps == [.seconds(420 * (1 + 0.1))])
     }
 
-    @Test func `the shortest jittered interval still fetches an account at its minimum gap`() async throws {
+    @Test func `the shortest jittered interval still fetches the live account every batch`() async throws {
         let rig = try PollerRig(live: [.claude: [.signedIn(testLogin(.claude, "a"))]], pick: { $0.lowerBound })
-        let cmds = AccountCommands(state: rig.state, poller: rig.poller, vault: rig.vault, tools: Tool.allCases.map { rig.tools[$0]! },
-                                   switcher: Switcher(env: rig.box.env, vault: rig.vault, processes: ProcessListing { [] }))
-        cmds.setInterval(3)
         rig.poller.start()
         #expect(await eventually { rig.sleeper.durations.count == 1 })
         rig.poller.stop()
-        // 3 min less 10% is under Claude's 180 s gap, but the batch's allowance matches the jitter.
-        #expect(rig.sleeper.durations == [.seconds(162)])
-        rig.clock.advance(162)
+        #expect(rig.sleeper.durations == [.seconds(378)])
+        rig.clock.advance(378)
         await rig.poller.runBatch()
         #expect(rig.count("a") == 2)
     }
@@ -511,8 +542,8 @@ fileprivate final class Concurrency: @unchecked Sendable {
         #expect(rig.state.snapshot(.default(.agy)).live == .notSignedIn)
     }
 
-    @Test func `the interval reads 3, 5 or 10 minutes from defaults and anything else as 5`() {
-        for (stored, expected) in [(3, 3), (5, 5), (10, 10), (7, 5), (0, 5)] {
+    @Test func `the interval reads 7, 10 or 15 minutes from defaults and anything else, an older 3 or 5 included, as 7`() {
+        for (stored, expected) in [(7, 7), (10, 10), (15, 15), (3, 7), (5, 7), (0, 7)] {
             let defaults = UserDefaults(suiteName: UUID().uuidString)!
             if stored != 0 { defaults.set(stored, forKey: "intervalMinutes") }
             #expect(AppState(defaults: defaults).intervalMinutes == expected)

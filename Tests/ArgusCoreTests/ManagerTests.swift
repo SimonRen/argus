@@ -90,9 +90,9 @@ import ArgusCore
         #expect(await eventually { rig.sleeper.durations.count == 1 })
         cmds.setInterval(10)
         #expect(await eventually { rig.sleeper.durations.count == 2 })
-        #expect(rig.sleeper.durations == [.seconds(300), .seconds(600)])
+        #expect(rig.sleeper.durations == [.seconds(420), .seconds(600)])
         #expect(rig.state.intervalMinutes == 10)
-        cmds.setInterval(7)
+        cmds.setInterval(5)
         #expect(rig.state.intervalMinutes == 10)
         rig.poller.stop()
     }
@@ -107,8 +107,8 @@ import ArgusCore
         let poller = Poller(state: state, tools: [], vault: vault, fetcher: AllowanceFetcher(http: HTTPClient(session: TestHTTPStub(okReply).session), version: "0", now: { Date() }),
                             sleeper: RecordingSleeper(), now: { Date() })
         let cmds = AccountCommands(state: state, poller: poller, vault: vault, tools: [], switcher: Switcher(env: box.env, vault: vault, processes: ProcessListing { [] }))
-        cmds.setInterval(3)
-        #expect(AppState(defaults: UserDefaults(suiteName: suite)!).intervalMinutes == 3)
+        cmds.setInterval(15)
+        #expect(AppState(defaults: UserDefaults(suiteName: suite)!).intervalMinutes == 15)
     }
 
     // MARK: F07-AC-7.c5

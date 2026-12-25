@@ -196,8 +196,6 @@ public enum AutoSwitchPolicy {
     private var watching: [ToolContext: (id: String, task: Task<Void, Never>)] = [:]
     /// Profiles whose exhausted episode was already notified.
     private var notifiedExhausted: Set<ToolContext> = []
-    /// The last wake: readings fetched before it count as unread.
-    private var wokeAt: Date?
 
     /// A refused target is left out this long (not for a busy lock, which is retried).
     static let barTime: TimeInterval = 900
@@ -217,7 +215,7 @@ public enum AutoSwitchPolicy {
 
     /// After sleep, nothing is decided on readings from before it.
     public func didWake() {
-        wokeAt = now()
+        poller.wokeAt = now()
     }
 
     /// The profiles whose live account is being read again near the threshold.
@@ -304,7 +302,7 @@ public enum AutoSwitchPolicy {
         }
         guard commands.pending[context] == nil else { return }
         switch AutoSwitchPolicy.decide(snapshot, settings: settings, excluded: excluded(context, liveID: liveID),
-                                       lastLiveChange: lastChange[context], now: now(), freshSince: wokeAt,
+                                       lastLiveChange: lastChange[context], now: now(), freshSince: poller.wokeAt,
                                        waitForUnread: poller.isBatchRunning) {
         case .none:
             stopWatching(context)
@@ -342,7 +340,7 @@ public enum AutoSwitchPolicy {
         let snapshot = state.snapshot(context)
         guard commands.pending[context] == nil, settings.tools.contains(context.tool),
               AutoSwitchPolicy.decide(snapshot, settings: settings, excluded: excluded(context, liveID: liveID), lastLiveChange: lastChange[context],
-                                      now: now(), targetMaxAge: AutoSwitchPolicy.maxAge, freshSince: wokeAt) == .switchTo(target) else {
+                                      now: now(), targetMaxAge: AutoSwitchPolicy.maxAge, freshSince: poller.wokeAt) == .switchTo(target) else {
             return watch(context, liveID: liveID)
         }
         let from = snapshot.accounts.first(where: \.isLive)?.label ?? ""

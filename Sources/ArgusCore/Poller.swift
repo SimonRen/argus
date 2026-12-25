@@ -21,7 +21,7 @@ public struct TaskSleeper: Sleeper {
     public func sleep(for duration: Duration) async throws { try await Task.sleep(for: duration) }
 }
 
-/// Fetches allowance readings: every interval a batch, plus on-demand refreshes. Fetches run one at a time per batch, and
+/// Fetches allowance readings: every interval a batch (the live accounts, and the saved ones that are due), plus on-demand refreshes. Fetches run one at a time per batch, and
 /// a second request for an account already queued or in flight joins the first.
 @MainActor public final class Poller {
     let state: AppState
@@ -41,6 +41,11 @@ public struct TaskSleeper: Sleeper {
     let random: @Sendable (ClosedRange<Double>) -> Double
     /// Each interval sleep is the chosen interval ± this share, so batches keep no fixed beat.
     static let intervalJitter = 0.1
+    /// An account live nowhere is read by a batch only this long after its last reading: its numbers move only when it is
+    /// used on another machine, or when a window resets.
+    static let savedInterval: TimeInterval = 1800
+    /// The last wake: auto-switch counts readings from before it as unread, so a batch reads its tools' saved accounts again.
+    var wokeAt: Date?
 
     private var loop: Task<Void, Never>?
     private var batch: Task<Void, Never>?
@@ -289,12 +294,12 @@ public struct TaskSleeper: Sleeper {
         await reloadVault()
         var plan: [Tool: [AccountKey]] = [:]
         for tool in Tool.allCases {
-            // Each saved account once, however many contexts' lists hold it.
+            // Each saved account that is due once, however many contexts' lists hold it.
             var keys: [AccountKey] = []
             for context in state.contexts(tool) {
                 for case .valid(let e) in state.saved(context) where e.identity.isComplete {
                     let key = AccountKey(tool: tool, id: e.identity.fileID), flag = state.status[key]?.flag
-                    if flag != .needsSignIn, flag != .appNeedsUpdate, !keys.contains(key) { keys.append(key) }
+                    if flag != .needsSignIn, flag != .appNeedsUpdate, !keys.contains(key), savedIsDue(key) { keys.append(key) }
                 }
             }
             plan[tool] = keys
@@ -325,6 +330,16 @@ public struct TaskSleeper: Sleeper {
             }
         }
         for key in Array(queued.keys) { done(key) }
+    }
+
+    /// Whether a batch reads `key` when it is live nowhere: its reading is missing, stale (a failure, a relaunch),
+    /// `savedInterval` old, from before a window's reset, or, for a tool auto-switch watches, from before the last wake.
+    private func savedIsDue(_ key: AccountKey) -> Bool {
+        guard let status = state.status[key], !status.stale, let reading = status.reading else { return true }
+        let now = now(), fetched = reading.fetchedAt
+        if now.timeIntervalSince(fetched) >= Self.savedInterval * (1 - Self.intervalJitter) { return true }
+        if let wokeAt, fetched < wokeAt, state.autoSwitch.tools.contains(key.tool) { return true }
+        return reading.groups.flatMap { [$0.fiveHour, $0.sevenDay] }.compactMap { $0?.resetsAt }.contains { $0 > fetched && $0 <= now }
     }
 
     /// The accounts signed in, as last read, across the tool's contexts.

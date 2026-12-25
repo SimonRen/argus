@@ -260,7 +260,7 @@ extension AccountCommands {
         removedEmail = nil
     }
 
-    /// 3, 5 or 10 minutes: persisted, and the poll loop's next sleep uses it.
+    /// 7, 10 or 15 minutes: persisted, and the poll loop's next sleep uses it.
     public func setInterval(_ minutes: Int) {
         guard AppState.intervals.contains(minutes) else { return }
         state.defaults.set(minutes, forKey: AppState.intervalKey)

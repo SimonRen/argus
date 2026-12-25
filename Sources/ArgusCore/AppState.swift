@@ -97,12 +97,13 @@ extension ToolSnapshot {
 
 @MainActor @Observable public final class AppState {
     static let intervalKey = "intervalMinutes"
-    static let intervals = [3, 5, 10]
+    public static let intervals = [7, 10, 15]
 
     @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored let now: @Sendable () -> Date
 
-    /// 3, 5 or 10 (defaults key "intervalMinutes"); anything else reads as 5.
+    /// How often the live accounts are polled: 7, 10 or 15 (defaults key "intervalMinutes"); anything else, an older
+    /// build's 3 or 5 included, reads as 7.
     public internal(set) var intervalMinutes: Int
     /// Each tool's contexts as stored (defaults key "contexts.<tool>"), in the owner's order; the default is among them
     /// only once moved, and goes first while it isn't.
@@ -137,7 +138,7 @@ extension ToolSnapshot {
         self.defaults = defaults
         self.now = now
         let stored = defaults.integer(forKey: Self.intervalKey)
-        intervalMinutes = Self.intervals.contains(stored) ? stored : 5
+        intervalMinutes = Self.intervals.contains(stored) ? stored : 7
         autoSwitch = AutoSwitchSettings(defaults: defaults)
         for tool in Tool.allCases where tool.supportsContexts { addedContexts[tool] = storedContexts(tool) }
     }

@@ -42,8 +42,8 @@ A native macOS menubar app. The menubar shows, for each tool the owner chooses t
 - **Remove with Undo:** removing a saved account acts at once, with no confirmation dialog; a banner reads "Removed <account>. Its saved login file was deleted." with Undo, which restores the saved login exactly as it was.
 - **Appearance:** popover and management window follow the system light or dark appearance.
 - **Launch at login:** a toggle in the management window registers the app as a login item; off by default.
-- **Refresh interval:** a 3 / 5 / 10-minute choice in the management window; the choice persists across app restarts.
-- **Freshness.** Allowance of every saved account, and of each tool's live login (read-only, whether saved or not), is fetched automatically every 3, 5 or 10 minutes (owner's choice in the management window, default 5). On demand, "Refresh live accounts" fetches every tool's live account now, and each account row's refresh fetches that one account now. A vendor's rate-limit response postpones that vendor's next fetch beyond the chosen interval. On a failed fetch the last good reading stays visible, marked stale with its age.
+- **Refresh interval:** a 7 / 10 / 15-minute choice in the management window; the choice persists across app restarts.
+- **Freshness.** Allowance of each tool's live login (read-only, whether saved or not) is fetched automatically every 7, 10 or 15 minutes (owner's choice in the management window, default 7), and of every other saved account about every 30 minutes, sooner when its last reading can't be trusted. On demand, "Refresh live accounts" fetches every tool's live account now, and each account row's refresh fetches that one account now. A vendor's rate-limit response postpones that vendor's next fetch beyond the chosen interval. On a failed fetch the last good reading stays visible, marked stale with its age.
 - **Live account allowance.** Uses the tool's current access token, read-only. If that token has expired, the last reading stays visible and is marked stale until the tool renews it.
 - **Needs sign-in.** When renewal of a saved account is permanently refused by the vendor, the account is marked "needs sign-in", its polling as a saved account stops (while it is a tool's live login it is still read through the tool's own token), and switching to it is disabled with that reason shown.
 - **Post-switch pick-up.** The app tells the owner when a running process keeps the old account: Claude Code sessions pick up the new login within about 30 seconds or on a new session; a running Codex app-server or Codex desktop app needs a restart (offered by the app); `agy` uses the new login on its next session.
@@ -81,7 +81,7 @@ A native macOS menubar app. The menubar shows, for each tool the owner chooses t
 - [ ] Removing a saved account deletes it from the app and from the list views; the tool's live login is unchanged, including when the removed account is the live one. (Req: — design)
 - [ ] After switching Codex while a Codex app-server or Codex desktop app is running, the app shows that it still uses the old account and offers a restart. (Req: — design)
 - [ ] No token, refresh token or credential value appears in the UI, in logs, or in any file outside the app's owner-only vault files and the tools' own stores; every vault file is mode 0600 inside a 0700 folder marked excluded from backup. (Req: — design)
-- [ ] Choosing 3, 5 or 10 minutes sets the automatic fetch interval and the choice survives an app restart. (Req: — design)
+- [ ] Choosing 7, 10 or 15 minutes sets the automatic fetch interval and the choice survives an app restart. (Req: — design)
 
 ## Testing intent
 - **External behavior that proves it:** the tool's own CLI reports the new identity after a switch; vendor allowance values parsed into the displayed numbers; stores byte-compared before/after.

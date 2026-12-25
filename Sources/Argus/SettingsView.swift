@@ -45,13 +45,16 @@ struct SettingsView: View {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
         VStack(spacing: 16) {
             card(t) {
-                row(height: 52) {
-                    Text("Refresh every").font(.system(size: 13, weight: .medium))
+                row(height: 56) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Refresh every").font(.system(size: 13, weight: .medium))
+                        Text("Accounts in use. Others refresh about every 30 min.").font(.system(size: 11.5)).foregroundStyle(t.ter)
+                    }
                     Spacer()
                     Picker("Refresh interval", selection: Binding(get: { state.intervalMinutes }, set: { commands.setInterval($0) })) {
-                        ForEach([3, 5, 10], id: \.self) { Text("\($0) min").tag($0) }
+                        ForEach(AppState.intervals, id: \.self) { Text("\($0) min").tag($0) }
                     }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize().help("How often allowances are polled")
+                    .pickerStyle(.segmented).labelsHidden().fixedSize().help("How often the accounts in use are polled")
                 }
                 t.hair.frame(height: 1)
                 row(height: 56) {

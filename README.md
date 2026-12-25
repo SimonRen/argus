@@ -19,7 +19,7 @@ Named after Argus Panoptes, the hundred-eyed watchman of Greek myth.
 - **Popover** — one card per tool: the live account and the saved ones, 5-hour and 7-day bars with reset times,
   stale and needs-sign-in states, Switch, and per-account refresh.
 - **Manager window** — every saved account per tool, Save current login, Switch, Remove (two clicks, with Undo),
-  the refresh interval (3 / 5 / 10 min), Show in menubar / popover, Launch at login.
+  the refresh interval (7 / 10 / 15 min), Show in menubar / popover, Launch at login.
 - **Switching in place** — the tool's own live login is replaced, so new sessions use the new account:
   - Claude Code: the Keychain item and the config's `oauthAccount`, under Claude Code's own lock directories;
     running sessions follow within about 30 s.
@@ -32,8 +32,9 @@ Named after Argus Panoptes, the hundred-eyed watchman of Greek myth.
   can be skipped, and a notification says what happened. It runs while Argus is open.
 - **Updates** — checks the latest GitHub release once a day and asks before installing (Sparkle); Check for Updates…
   is in the manager's toolbar.
-- **Background allowance polling** — saved accounts' tokens are renewed by the app; requests go one at a time per
-  vendor, with per-account backoff after a 429 and minimum gaps that hold across restarts.
+- **Background allowance polling** — saved accounts' tokens are renewed by the app; accounts not in use are
+  read about every 30 minutes; requests go one at a time per vendor, with per-account backoff after a 429 and
+  minimum gaps that hold across restarts.
 
 ## Install
 

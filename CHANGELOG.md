@@ -6,6 +6,10 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+### Changed
+
+- Argus asks for allowances less often. The accounts in use refresh every 7, 10 or 15 minutes (7 by default; a 3 or 5 minute setting becomes 7). Other saved accounts refresh about every 30 minutes instead of every time, sooner when their last refresh failed, a limit has reset since, or Argus was relaunched. The refresh buttons work as before.
+
 ## [0.11.1] - 2026-12-21
 
 ### Changed
