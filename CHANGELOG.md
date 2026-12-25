@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-25
+
 ### Added
 
 - Each context's page in Manage accounts has "Send requests through" for networks that require a proxy command: with `corp-proxy` there, that context's usage and sign-in renewal requests run as `corp-proxy curl …`. Environment values can go first (`NAME=value corp-proxy`). Empty, the default, sends them directly as before. An account that several contexts have goes through the command if any of them has one.
