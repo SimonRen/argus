@@ -68,7 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var childEnvironment = ProcessInfo.processInfo.environment
         childEnvironment["PATH"] = [childEnvironment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin", "/usr/local/bin", "/opt/homebrew/bin",
                                     home.appending(path: ".local/bin").path, home.appending(path: "bin").path].joined(separator: ":")
-        let route = CommandRoute(environment: childEnvironment) { UserDefaults.standard.string(forKey: CommandRoute.key) }
+        let route = CommandRoute(environment: childEnvironment)
         let http = HTTPClient(session: session, route: route)
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         let now: @Sendable () -> Date = { Date() }

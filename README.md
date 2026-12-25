@@ -35,8 +35,8 @@ Named after Argus Panoptes, the hundred-eyed watchman of Greek myth.
 - **Background allowance polling** — saved accounts' tokens are renewed by the app; accounts not in use are
   read about every 30 minutes; requests go one at a time per vendor, with per-account backoff after a 429 and
   minimum gaps that hold across restarts.
-- **Proxy command** — optional, in Settings: a command such as `corp-proxy` (or `NAME=value corp-proxy`) that usage and
-  sign-in renewal requests run through, as `corp-proxy curl …`. Update checks don't use it.
+- **Proxy command** — optional, per profile, in the manager: a command such as `corp-proxy` (or `NAME=value corp-proxy`)
+  that its usage and sign-in renewal requests run through, as `corp-proxy curl …`. Update checks don't use it.
 
 ## Install
 

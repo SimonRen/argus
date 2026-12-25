@@ -49,11 +49,11 @@ public actor Renewer {
     /// An access token for agy's live login when its own has expired. Google refresh tokens don't turn over, so minting
     /// one leaves agy's login untouched; it is kept in memory only, reused until a minute before it expires. Nil when
     /// the client has no embedded secret or the grant fails.
-    public func liveAgyAccessToken(_ key: AccountKey, refreshToken: String, clientID: String?) async -> String? {
+    public func liveAgyAccessToken(_ key: AccountKey, refreshToken: String, clientID: String?, command: String? = nil) async -> String? {
         if let cached = minted[key], cached.refresh == refreshToken, cached.expiry > now().addingTimeInterval(60) { return cached.token }
         let client = clientID ?? OAuthClients.antigravityClientID
         guard !blocked.contains(client), let secret = OAuthClients.antigravitySecret(forClientID: client),
-              case .success(let reply) = await googleGrant(refresh: refreshToken, client: client, secret: secret),
+              case .success(let reply) = await googleGrant(refresh: refreshToken, client: client, secret: secret, command: command),
               let access = nonEmpty(reply["access_token"]) else { return nil }
         minted[key] = (refreshToken, access, now().addingTimeInterval(number(reply["expires_in"]) ?? 3600))
         return access
@@ -61,17 +61,17 @@ public actor Renewer {
 
     /// Renews the account's saved login in `list` (nil: the default context's). Runs in the tool's exclusive section;
     /// once sent, the request completes and its result is persisted even if the caller goes away. `contexts` are the
-    /// tool's contexts whose live logins it must not touch; none: the default only.
-    public func renew(_ key: AccountKey, in list: ToolContext? = nil, trigger: RenewalTrigger, vault: Vault, contexts: [ToolContext] = []) async -> RenewalOutcome {
+    /// tool's contexts whose live logins it must not touch; none: the default only. `command`: what the request runs through.
+    public func renew(_ key: AccountKey, in list: ToolContext? = nil, trigger: RenewalTrigger, vault: Vault, contexts: [ToolContext] = [], command: String? = nil) async -> RenewalOutcome {
         let list = list ?? .default(key.tool)
         do {
-            return try await vault.exclusive(key.tool) { await self.renewInSection(key, list, trigger, vault, contexts) }
+            return try await vault.exclusive(key.tool) { await self.renewInSection(key, list, trigger, vault, contexts, command) }
         } catch {
             return .transient("interrupted")
         }
     }
 
-    private func renewInSection(_ key: AccountKey, _ list: ToolContext, _ trigger: RenewalTrigger, _ vault: Vault, _ contexts: [ToolContext]) async -> RenewalOutcome {
+    private func renewInSection(_ key: AccountKey, _ list: ToolContext, _ trigger: RenewalTrigger, _ vault: Vault, _ contexts: [ToolContext], _ command: String?) async -> RenewalOutcome {
         if let pending = unsaved[list]?[key.id] {
             guard (try? await vault.replacePayload(list, id: key.id, bytes: pending, origin: .renewal)) != nil else {
                 return .transient("couldn't save the renewed login")
@@ -103,13 +103,13 @@ public actor Renewer {
         guard let refresh = tokens?.refreshToken else { return .refused }
         let result: Result<Data, RenewalFailure>
         switch key.tool {
-        case .claude: result = await renewClaude(payload, refresh: refresh)
-        case .codex: result = await renewCodex(payload, refresh: refresh)
+        case .claude: result = await renewClaude(payload, refresh: refresh, command: command)
+        case .codex: result = await renewCodex(payload, refresh: refresh, command: command)
         case .agy:
             guard let client = envelope.clientId, let secret = OAuthClients.antigravitySecret(forClientID: client), !blocked.contains(client) else {
                 return .appNeedsUpdate
             }
-            result = await renewAgy(payload, refresh: refresh, client: client, secret: secret)
+            result = await renewAgy(payload, refresh: refresh, client: client, secret: secret, command: command)
         }
         switch result {
         case .success(let bytes):
@@ -130,12 +130,12 @@ public actor Renewer {
 
     // MARK: - Vendors
 
-    private func renewClaude(_ payload: Data, refresh: String) async -> Result<Data, RenewalFailure> {
+    private func renewClaude(_ payload: Data, refresh: String, command: String?) async -> Result<Data, RenewalFailure> {
         var r = URLRequest(url: Self.claudeURL)
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         r.httpBody = try? JSONSerialization.data(withJSONObject: ["grant_type": "refresh_token", "refresh_token": refresh, "client_id": Self.claudeClientID])
-        switch await http.send(r) {
+        switch await http.send(r, through: command) {
         case .response(200, _, let body):
             guard let reply = jsonObject(body), let access = nonEmpty(reply["access_token"]),
                   var item = jsonObject(payload), var oauth = item["claudeAiOauth"] as? [String: Any] else { return .failure(.transient("unexpected reply")) }
@@ -152,14 +152,14 @@ public actor Renewer {
         }
     }
 
-    private func renewCodex(_ payload: Data, refresh: String) async -> Result<Data, RenewalFailure> {
+    private func renewCodex(_ payload: Data, refresh: String, command: String?) async -> Result<Data, RenewalFailure> {
         var r = URLRequest(url: Self.codexURL)
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         r.httpBody = try? JSONSerialization.data(withJSONObject: [
             "client_id": Self.codexClientID, "grant_type": "refresh_token", "refresh_token": refresh, "scope": "openid profile email",
         ])
-        switch await http.send(r) {
+        switch await http.send(r, through: command) {
         case .response(200, _, let body):
             guard let reply = jsonObject(body), let access = nonEmpty(reply["access_token"]),
                   var auth = jsonObject(payload) else { return .failure(.transient("unexpected reply")) }
@@ -192,8 +192,8 @@ public actor Renewer {
         }
     }
 
-    private func renewAgy(_ payload: Data, refresh: String, client: String, secret: String) async -> Result<Data, RenewalFailure> {
-        switch await googleGrant(refresh: refresh, client: client, secret: secret) {
+    private func renewAgy(_ payload: Data, refresh: String, client: String, secret: String, command: String?) async -> Result<Data, RenewalFailure> {
+        switch await googleGrant(refresh: refresh, client: client, secret: secret, command: command) {
         case .failure(let failure):
             return .failure(failure)
         case .success(let reply):
@@ -214,14 +214,14 @@ public actor Renewer {
     }
 
     /// Google's refresh-token grant for `client`. -> the reply object; `invalid_client` blocks the client until relaunch.
-    private func googleGrant(refresh: String, client: String, secret: String) async -> Result<[String: Any], RenewalFailure> {
+    private func googleGrant(refresh: String, client: String, secret: String, command: String?) async -> Result<[String: Any], RenewalFailure> {
         var r = URLRequest(url: Self.googleURL)
         r.httpMethod = "POST"
         r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         r.setValue("application/json", forHTTPHeaderField: "Accept")
         let form = [("grant_type", "refresh_token"), ("refresh_token", refresh), ("client_id", client), ("client_secret", secret)]
         r.httpBody = Data(form.map { "\($0)=\(Self.formEncoded($1))" }.joined(separator: "&").utf8)
-        switch await http.send(r) {
+        switch await http.send(r, through: command) {
         case .response(200, _, let body):
             guard let reply = jsonObject(body) else { return .failure(.transient("unexpected reply")) }
             return .success(reply)

@@ -5,25 +5,15 @@ import Foundation
 /// Curl reads the request, tokens included, from stdin, so none of it shows in the process list.
 // ponytail: the command is split on spaces, no quoting → a path or value holding a space needs a small wrapper script.
 public struct CommandRoute: Sendable {
-    /// The defaults key of the owner's command; empty or absent sends requests directly.
-    public static let key = "requestCommand"
-
-    let command: @Sendable () -> String?
     let runner: any SecurityRunning
 
-    /// `command` is read at each request. `environment` is the child's; its PATH is where the command and curl are found.
-    public init(environment: [String: String], command: @escaping @Sendable () -> String?) {
-        self.command = command
+    /// `environment` is the child's; its PATH is where the command and curl are found.
+    public init(environment: [String: String]) {
         runner = SecurityCLI(executable: URL(fileURLWithPath: "/usr/bin/env"), environment: environment)
     }
 
-    /// The command's words; nil when none is set.
-    var words: [String]? {
-        let words = (command() ?? "").split(whereSeparator: \.isWhitespace).map(String.init)
-        return words.isEmpty ? nil : words
-    }
-
-    func send(_ request: URLRequest, through words: [String], timeout: TimeInterval) async -> HTTPOutcome {
+    func send(_ request: URLRequest, through command: String, timeout: TimeInterval) async -> HTTPOutcome {
+        let words = command.split(whereSeparator: \.isWhitespace).map(String.init)
         // Curl's own limit ends it first; killing the wrapper could leave curl running.
         let outcome = await runner.run(arguments: words + ["curl", "--config", "-"], stdin: Data(Self.config(request, timeout: timeout).utf8),
                                        timeout: .seconds(timeout + 2))
@@ -31,7 +21,7 @@ public struct CommandRoute: Sendable {
         switch outcome {
         case .exited(0, let stdout, _): return Self.response(stdout) ?? .failed("unexpected output from \(name)")
         case .exited(28, _, _), .timedOut: return .timedOut
-        case .exited(127, _, _): return .failed("\(name) not found; use its full path in Settings")
+        case .exited(127, _, _): return .failed("\(name) not found; use its full path")
         case .exited(let status, _, _): return .failed("\(name) curl exited with status \(status)")
         case .launchFailed: return .failed("could not start \(name)")
         }

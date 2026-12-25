@@ -145,7 +145,7 @@ public struct HTTPClient: Sendable {
     public static let defaultTimeout: TimeInterval = 15
     let session: URLSession
     let timeout: TimeInterval
-    /// The owner's command to send through, when one is set.
+    /// Runs the requests of a profile that has a command set.
     let route: CommandRoute?
 
     public init(session: URLSession, timeout: TimeInterval = HTTPClient.defaultTimeout, route: CommandRoute? = nil) {
@@ -154,10 +154,13 @@ public struct HTTPClient: Sendable {
         self.route = route
     }
 
-    /// The request is cancelled after `timeout` → `.timedOut`. With a command set it goes through that only, never
+    /// The request is cancelled after `timeout` → `.timedOut`. With a `command` it goes through that only, never
     /// directly, even when the command fails.
-    public func send(_ request: URLRequest) async -> HTTPOutcome {
-        if let route, let words = route.words { return await route.send(request, through: words, timeout: timeout) }
+    public func send(_ request: URLRequest, through command: String? = nil) async -> HTTPOutcome {
+        if let command {
+            guard let route else { return .failed("can't run \(command)") }
+            return await route.send(request, through: command, timeout: timeout)
+        }
         let session = session, timeout = timeout
         return await withTaskGroup(of: HTTPOutcome.self) { group in
             group.addTask {
@@ -215,20 +218,20 @@ public actor AllowanceFetcher {
         self.now = now
     }
 
-    public func fetch(_ tool: Tool, accountKey: String, accessToken: String, accountID: String?) async -> FetchResult {
+    public func fetch(_ tool: Tool, accountKey: String, accessToken: String, accountID: String?, command: String? = nil) async -> FetchResult {
         switch tool {
         case .claude:
             var r = URLRequest(url: Self.claudeURL)
             r.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
             r.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
             r.setValue("argus/\(version)", forHTTPHeaderField: "User-Agent")
-            return result(await http.send(r)) { AllowanceReading(groups: try AllowanceParser.claude($0), plan: nil, fetchedAt: self.now()) }
+            return result(await http.send(r, through: command)) { AllowanceReading(groups: try AllowanceParser.claude($0), plan: nil, fetchedAt: self.now()) }
         case .codex:
             var r = URLRequest(url: Self.codexURL)
             r.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
             r.setValue("application/json", forHTTPHeaderField: "Accept")
             if let accountID { r.setValue(accountID, forHTTPHeaderField: "chatgpt-account-id") }
-            return result(await http.send(r)) { body in
+            return result(await http.send(r, through: command)) { body in
                 AllowanceReading(groups: try AllowanceParser.codex(body), plan: jsonObject(body).flatMap { nonEmpty($0["plan_type"]) },
                                  fetchedAt: self.now())
             }
@@ -237,14 +240,14 @@ public actor AllowanceFetcher {
             if let cached = agyProjects[accountKey] {
                 project = cached
             } else {
-                let load = await http.send(agyRequest(Self.agyLoadURL, token: accessToken, body: #"{"metadata":{"ideType":"ANTIGRAVITY"}}"#))
+                let load = await http.send(agyRequest(Self.agyLoadURL, token: accessToken, body: #"{"metadata":{"ideType":"ANTIGRAVITY"}}"#), through: command)
                 guard case .response(200, _, let loaded) = load else { return result(load) { _ in throw ParseError() } }
                 guard let found = Self.project(loaded) else { return .failed("open agy once to finish setup") }
                 agyProjects[accountKey] = found
                 project = found
             }
             let body = String(decoding: try! JSONSerialization.data(withJSONObject: ["project": project]), as: UTF8.self)
-            return result(await http.send(agyRequest(Self.agyQuotaURL, token: accessToken, body: body))) {
+            return result(await http.send(agyRequest(Self.agyQuotaURL, token: accessToken, body: body), through: command)) {
                 AllowanceReading(groups: try AllowanceParser.agy($0), plan: nil, fetchedAt: self.now())
             }
         }

@@ -157,7 +157,7 @@ func eventually(_ condition: @Sendable () -> Bool) async -> Bool {
 
     /// `pick` stands for the random draws; the middle of each range by default, so the interval sleeps exactly.
     init(live: [Tool: [LiveState]] = [:], renewing: Bool = false, persistReadings: Bool = false, spacing: ClosedRange<TimeInterval> = 0...0,
-         reply: @escaping @Sendable (TestHTTPStub.Request) async -> TestHTTPStub.Reply = okReply,
+         route: CommandRoute? = nil, reply: @escaping @Sendable (TestHTTPStub.Request) async -> TestHTTPStub.Reply = okReply,
          pick: @escaping @Sendable (ClosedRange<Double>) -> Double = { ($0.lowerBound + $0.upperBound) / 2 }) throws {
         box = try TestSandbox(security: ScriptedSecurity([.timedOut]))
         vault = try Vault(supportRoot: box.supportRoot)
@@ -166,7 +166,7 @@ func eventually(_ condition: @Sendable () -> Bool) async -> Bool {
         var fakes: [Tool: FakeTool] = [:]
         for tool in Tool.allCases { fakes[tool] = FakeTool(tool, live[tool] ?? [.notSignedIn]) }
         tools = fakes
-        let http = HTTPClient(session: stub.session)
+        let http = HTTPClient(session: stub.session, route: route)
         let adapters = Tool.allCases.map { fakes[$0]! as any ToolAdapter }
         renewer = renewing ? Renewer(http: http, tools: adapters, now: clock.closure) : nil
         let fetcher = AllowanceFetcher(http: http, version: "0.1.0", now: clock.closure)

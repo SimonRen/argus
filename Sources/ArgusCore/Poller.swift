@@ -369,20 +369,28 @@ public struct TaskSleeper: Sleeper {
 
     // MARK: - Fetches
 
+    /// The command `key`'s requests run through: the one of the profile whose login is used, else of any other profile
+    /// that has the account, so one that must go through a command never goes directly by way of another profile's copy.
+    private func command(_ key: AccountKey, in context: ToolContext) -> String? {
+        state.requestCommand(context) ?? state.contexts(key.tool).first { other in
+            state.requestCommand(other) != nil && (state.saved(other).contains { $0.id == key.id } || state.liveContexts(key).contains(other))
+        }.flatMap(state.requestCommand)
+    }
+
     private func fetchLive(_ key: AccountKey, _ login: LiveLogin, in context: ToolContext, batch: Bool = false) async {
         guard !skipFetch(key, batch: batch) else { return }
         var token = login.tokens.accessToken
         if (login.tokens.accessTokenExpiry ?? .distantFuture) <= now().addingTimeInterval(key.tool == .agy ? 60 : 0) { token = nil }
         // agy only: an expired live token is replaced by one minted in memory; agy's own login is never written.
         if token == nil, key.tool == .agy, let renewer, let refresh = login.tokens.refreshToken {
-            token = await renewer.liveAgyAccessToken(key, refreshToken: refresh, clientID: login.clientID)
+            token = await renewer.liveAgyAccessToken(key, refreshToken: refresh, clientID: login.clientID, command: command(key, in: context))
         }
         guard let token else {
             let place = context.isDefault ? "" : " in \(context.name)"
             return state.update(key) { $0.stale = true; $0.error = "its sign-in has expired; use \(key.tool.displayName)\(place) once to renew it" }
         }
         lastAttempt[key] = now()
-        apply(await paced(key.tool) { await self.fetcher.fetch(key.tool, accountKey: key.id, accessToken: token, accountID: login.accountID) }, to: key)
+        apply(await paced(key.tool) { await self.fetcher.fetch(key.tool, accountKey: key.id, accessToken: token, accountID: login.accountID, command: self.command(key, in: context)) }, to: key)
     }
 
     /// A saved, non-live account, through its copy in `list`: renewed first when its token is due, and once more after a 401.
@@ -399,11 +407,11 @@ public struct TaskSleeper: Sleeper {
         }
         lastAttempt[key] = now()
         let accountID = envelope.accountID
-        var result = await paced(key.tool) { await self.fetcher.fetch(key.tool, accountKey: key.id, accessToken: token, accountID: accountID) }
+        var result = await paced(key.tool) { await self.fetcher.fetch(key.tool, accountKey: key.id, accessToken: token, accountID: accountID, command: self.command(key, in: list)) }
         if result == .unauthorized, let renewer {
             guard await renew(key, list, .unauthorized(accessToken: token), renewer, &envelope, &tokens) else { return }
             if let fresh = tokens?.accessToken, fresh != token {
-                result = await paced(key.tool) { await self.fetcher.fetch(key.tool, accountKey: key.id, accessToken: fresh, accountID: accountID) }
+                result = await paced(key.tool) { await self.fetcher.fetch(key.tool, accountKey: key.id, accessToken: fresh, accountID: accountID, command: self.command(key, in: list)) }
             }
         }
         if case .reading = result { answeredCopy[Self.copyKey(key, list)] = sha256Hex(Data(envelope.payload.utf8)) }
@@ -473,7 +481,7 @@ public struct TaskSleeper: Sleeper {
     /// Renews `key`'s copy in `list` and reloads it. -> whether to go on and fetch.
     private func renew(_ key: AccountKey, _ list: ToolContext, _ trigger: RenewalTrigger, _ renewer: Renewer,
                        _ envelope: inout VaultEnvelope, _ tokens: inout TokenSet?) async -> Bool {
-        switch await renewer.renew(key, in: list, trigger: trigger, vault: vault, contexts: state.contexts(key.tool)) {
+        switch await renewer.renew(key, in: list, trigger: trigger, vault: vault, contexts: state.contexts(key.tool), command: command(key, in: list)) {
         case .renewed, .skipped:
             guard case .valid(let fresh)? = await vault.entry(list, id: key.id) else { return false }
             envelope = fresh

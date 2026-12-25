@@ -121,6 +121,8 @@ extension ToolSnapshot {
     public internal(set) var lastLiveFetch: Date?
     /// The owner's auto-switch settings (defaults keys "autoSwitch.*"); `AutoSwitcher` changes them.
     public internal(set) var autoSwitch: AutoSwitchSettings
+    /// Per profile (`commandKey`): the command its requests run through, such as `corp-proxy`; none sends them directly.
+    private var requestCommands: [String: String]
     /// Per profile: what auto-switch last did or found there.
     public internal(set) var autoStatus: [ToolContext: AutoSwitchStatus] = [:]
 
@@ -140,6 +142,7 @@ extension ToolSnapshot {
         let stored = defaults.integer(forKey: Self.intervalKey)
         intervalMinutes = Self.intervals.contains(stored) ? stored : 7
         autoSwitch = AutoSwitchSettings(defaults: defaults)
+        requestCommands = defaults.dictionary(forKey: Self.commandsKey) as? [String: String] ?? [:]
         for tool in Tool.allCases where tool.supportsContexts { addedContexts[tool] = storedContexts(tool) }
     }
 
@@ -155,6 +158,19 @@ extension ToolSnapshot {
     public func contexts(_ tool: Tool) -> [ToolContext] {
         let stored = addedContexts[tool] ?? []
         return stored.contains(where: \.isDefault) ? stored : [.default(tool)] + stored
+    }
+
+    static let commandsKey = "requestCommands"
+    private static func commandKey(_ context: ToolContext) -> String { "\(context.tool.rawValue)|\(context.id)" }
+
+    /// The command the profile's allowance and renewal requests run through; nil sends them directly.
+    public func requestCommand(_ context: ToolContext) -> String? { requestCommands[Self.commandKey(context)] }
+
+    /// Persisted at once and used from the next request; blank clears it. A removed profile's is kept for its return.
+    public func setRequestCommand(_ command: String, for context: ToolContext) {
+        let command = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        requestCommands[Self.commandKey(context)] = command.isEmpty ? nil : command
+        defaults.set(requestCommands, forKey: Self.commandsKey)
     }
 
     /// The context's live login; nil before its first read.

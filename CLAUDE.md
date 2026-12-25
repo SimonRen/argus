@@ -46,7 +46,7 @@ Key mechanisms, each spread across several files:
   - Requests go out one at a time per vendor, a random 3–10 s apart, a 429 puts that account into backoff, and minimum gaps persist across restarts in `readings.json`.
   - Opening the popover reads and sends nothing. Live logins are read by interval batches and the refresh buttons, and `rereadLive()` (local stores only, no network) runs after a switch.
   - `Renewer` (ADR-0002) renews only saved accounts that aren't live; each tool keeps renewing its own live login.
-  - `CommandRoute`: with the defaults key `requestCommand` set (Settings, "Send requests through"), `HTTPClient` runs each request as `<command> curl --config -`, tokens on stdin, and never falls back to `URLSession`.
+  - `CommandRoute`: a context can have a command (`AppState.requestCommand`, set on its manager page); `Poller.command(_:in:)` picks it, and `HTTPClient` then runs the request as `<command> curl --config -`, tokens on stdin, and never falls back to `URLSession`.
   - The OAuth client IDs live in `OAuthClients.swift` and `Renewal.swift`.
 
 ## Rules that aren't obvious from the code

@@ -205,6 +205,7 @@ struct ManagerView: View {
                     header(t, snapshot: snapshot, card: card)
                     table(t, card: card, availableWidth: proxy.size.width - 48)
                     display(t)
+                    RequestCommandCard(state: state, context: selected, theme: t).id(selected)
                 }
                 .padding(.horizontal, 24).padding(.vertical, 22)
                 // Room for the toasts under the last card.
@@ -644,5 +645,48 @@ private struct AddContextSheet: View {
         .padding(24).frame(width: 460)
         .foregroundStyle(t.text)
         .onAppear { folderFocused = true }
+    }
+}
+
+/// The command this profile's usage and renewal requests run through, such as `corp-proxy`.
+private struct RequestCommandCard: View {
+    let state: AppState
+    let context: ToolContext
+    let theme: Theme
+    /// Kept only once applied, so a poll never runs a half-typed command.
+    @State private var draft: String
+
+    init(state: AppState, context: ToolContext, theme: Theme) {
+        self.state = state
+        self.context = context
+        self.theme = theme
+        _draft = State(initialValue: state.requestCommand(context) ?? "")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Network").font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.ter)
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Send requests through").font(.system(size: 13, weight: .medium))
+                    Text("A command put before curl for this context's usage and sign-in renewal requests. Empty sends them directly.")
+                        .font(.system(size: 11.5)).foregroundStyle(theme.ter).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                TextField("Send requests through", text: $draft, prompt: Text("corp-proxy"))
+                    .textFieldStyle(.roundedBorder).labelsHidden().autocorrectionDisabled().frame(width: 170)
+                    .onSubmit(apply)
+                    .help("For example corp-proxy, or NAME=value corp-proxy")
+                Button("Apply", action: apply).disabled(draft == state.requestCommand(context) ?? "")
+            }
+            .padding(.horizontal, 20).padding(.vertical, 10).frame(minHeight: 56)
+            .background(theme.tableCard).clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(theme.hair, lineWidth: 1))
+        }
+    }
+
+    private func apply() {
+        state.setRequestCommand(draft, for: context)
+        draft = state.requestCommand(context) ?? ""
     }
 }
