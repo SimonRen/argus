@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-26
+
 ### Fixed
 
 - Switching to a saved Codex account checks it with OpenAI first, so one whose sign-in was revoked is turned away and marked Needs sign-in instead of leaving Codex signed out.
