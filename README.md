@@ -101,7 +101,7 @@ never work on one tool at the same time, and the open app picks up a CLI change 
 
 ## Known limits
 
-- `CLAUDE_CONFIG_DIR` setups are not switched (Claude Code then uses a different Keychain item).
+- Claude Code switching pauses if a profile may have a file-only login in `.credentials.json`. Sign in to Claude Code with the Keychain unlocked before switching.
 - Codex logins kept in the Keychain (`keyring` / `auto` store modes) are shown but not switched.
 - The Codex desktop app keeps the previous account until it is restarted.
 

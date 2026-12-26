@@ -296,6 +296,9 @@ public struct Switcher: Sendable {
         /// sha256 of the Keychain value and of the config's `oauthAccount` bytes before the switch; nil when absent.
         let keychainBefore: String?
         let accountBefore: String?
+        /// Optional for journals from older versions.
+        let keychainAfter: String?
+        let shadowBefore: String?
     }
 
     /// `claude-switch.json`; a context's own is suffixed like its Keychain item.
@@ -305,11 +308,12 @@ public struct Switcher: Sendable {
 
     private func removeJournal() { try? FileManager.default.removeItem(at: journalURL) }
 
-    /// Settles a journalled Claude switch: when the Keychain changed but the config still names the account from
-    /// before, the switch wrote the Keychain and stopped, so the config gets the target's account. Anything else (nothing
-    /// written, or the config rewritten since) is left as is. -> false, journal kept, when it can't be read or written.
-    // ponytail: a Keychain changed by Claude Code renewing the old account before the write landed reads the same as a
-    // renewed target; the write lands within the switch's second, so the target is assumed.
+    private var claudeShadow: URL {
+        claude.configHome.appending(path: ".credentials.json").resolvingSymlinksInPath()
+    }
+
+    /// Finish a switch while the config is unchanged and the Keychain still holds our write.
+    /// Older journals only recorded the before-digest, so retain their config recovery rule.
     private func settleClaude() async -> Bool {
         guard let data = try? Data(contentsOf: journalURL) else { return true }
         guard let journal = try? JSONDecoder().decode(ClaudeJournal.self, from: data) else {
@@ -322,11 +326,30 @@ public struct Switcher: Sendable {
         case .notFound: keychainNow = nil
         case .unknown: return false
         }
-        if keychainNow.map(sha256Hex) != journal.keychainBefore, claude.readAccount().bytes.map(sha256Hex) == journal.accountBefore {
+        let digest = keychainNow.map(sha256Hex)
+        if let keychainNow, digest != journal.keychainBefore,
+           journal.keychainAfter == nil || digest == journal.keychainAfter,
+           claude.readAccount().bytes.map(sha256Hex) == journal.accountBefore {
             let config = claude.configURL.resolvingSymlinksInPath()
             guard case .valid(let target)? = await vault.entry(list(.claude), id: journal.target), let account = target.claudeAccount,
-                  let current = fileSnapshot(config), let spliced = Self.splice(account: Data(account.utf8), into: current),
-                  writeFileAtomically(spliced, to: config) else { return false }
+                  let current = fileSnapshot(config), let spliced = Self.splice(account: Data(account.utf8), into: current) else { return false }
+            // Only repair an unchanged file from this switch. Older journals can prove a match
+            // when the file mirrored the old Keychain and the new OAuth belongs to the target.
+            let shadow = claudeShadow
+            let expected = journal.keychainAfter == nil ? journal.keychainBefore : journal.shadowBefore
+            if let expected, let old = try? Data(contentsOf: shadow), sha256Hex(old) == expected,
+               old != keychainNow {
+                let matches: Bool
+                if journal.keychainAfter != nil {
+                    matches = true
+                } else if let payload = target.payloadBytes, let tokens = tokenSet(.claude, bytes: payload) {
+                    matches = tokens == tokenSet(.claude, bytes: keychainNow)
+                } else {
+                    matches = false
+                }
+                if matches { _ = writeFileAtomically(keychainNow, to: shadow) }
+            }
+            guard writeFileAtomically(spliced, to: config) else { return false }
         }
         removeJournal()
         return true
@@ -339,11 +362,17 @@ public struct Switcher: Sendable {
         let tool = target.tool
         let name = named(tool)
         let live = await adapter(tool).readLive()
+        let shadowBefore = tool == .claude ? try? Data(contentsOf: claudeShadow) : nil
         switch live {
         case .unknown:
             return .refused("\(name)'s login can't be read right now, so switching \(name) is paused. Nothing was written — retry in a moment.")
         case .unsupported:
             return .refused("\(name) uses an unsupported storage mode, so switching is paused. Nothing was written.")
+        case .notSignedIn, .wiped:
+            // Without a live Keychain login, sync-back cannot preserve a file-only sign-in.
+            if tool == .claude, shadowBefore?.isEmpty != true, FileManager.default.fileExists(atPath: claudeShadow.path) {
+                return .refused("\(name) may have a file-only login in .credentials.json. Sign in to Claude Code with the Keychain unlocked before switching. Nothing was written.")
+            }
         case .signedIn(let login) where login.identity.key == target.identityKey:
             return .noOp
         default:
@@ -373,7 +402,7 @@ public struct Switcher: Sendable {
         }
         if tool == .codex { return await swapCodex(target, payload: payload, read: live, start: codexStart, outgoing: outgoing) }
         var snapshots: [Snapshot] = []
-        var written = await write(target, payload: payload, snapshots: &snapshots)
+        var written = await write(target, payload: payload, shadowBefore: shadowBefore, snapshots: &snapshots)
         if written.ok {
             await faults.beforeVerify?()
             written.ok = await verify(target, payload: payload, written: written.claudeKeychain)
@@ -452,20 +481,21 @@ public struct Switcher: Sendable {
 
     // MARK: - Writes
 
-    private func write(_ target: VaultEnvelope, payload: Data, snapshots: inout [Snapshot]) async -> (ok: Bool, claudeKeychain: Data?) {
+    private func write(_ target: VaultEnvelope, payload: Data, shadowBefore: Data?, snapshots: inout [Snapshot]) async -> (ok: Bool, claudeKeychain: Data?) {
         switch target.tool {
         case .claude:
             let service = claude.service, account = claude.keychainAccount
             guard faults.failAt != .writeClaudeKeychain, let before = await keychainSnapshot(service, account),
                   let value = Self.claudeItem(target: payload, live: before) else { return (false, nil) }
+            let shadow = claudeShadow
             let journal = ClaudeJournal(target: target.identity.fileID, keychainBefore: before.map(sha256Hex),
-                                        accountBefore: claude.readAccount().bytes.map(sha256Hex))
+                                        accountBefore: claude.readAccount().bytes.map(sha256Hex),
+                                        keychainAfter: sha256Hex(value), shadowBefore: shadowBefore.map(sha256Hex))
             guard let record = try? JSONEncoder().encode(journal), writeFileAtomically(record, to: journalURL) else { return (false, nil) }
             snapshots.append(.keychain(service: service, account: account, before: before))
             guard await keychain.write(service: service, account: account, value: value) == .written else { return (false, nil) }
             // An existing `.credentials.json` gets the same value so running sessions see its mtime change; never created, best effort.
-            let shadow = claude.configHome.appending(path: ".credentials.json").resolvingSymlinksInPath()
-            if case let old?? = fileSnapshot(shadow) {
+            if let old = shadowBefore, (try? Data(contentsOf: shadow)) == old {
                 snapshots.append(.file(shadow, before: old))
                 _ = writeFileAtomically(value, to: shadow)
             }

@@ -373,6 +373,60 @@ fileprivate final class Fixture: @unchecked Sendable {
         #expect(try Data(contentsOf: shadow) == utf8("{\"stale\":true}"))
     }
 
+    @Test(arguments: [true, false])
+    func `a file-only Claude login survives a switch attempt with a missing or wiped Keychain item`(missing: Bool) async throws {
+        let f = try Fixture()
+        try await f.seedClaude("b")
+        let target = try await f.saveLive(.claude)
+        try f.box.write("home/.claude.json", claudeConfig(claudeAccount("a")))
+        try f.box.write("home/.claude/.credentials.json", claudeItem("a"))
+        if missing {
+            #expect(await f.box.keychain.delete(service: claudeService, account: "tester") == .written)
+        } else {
+            #expect(await f.box.keychain.write(service: claudeService, account: "tester", value: utf8("{}")) == .written)
+        }
+        let count = f.writes.count
+        guard case .refused(let reason) = await f.switcher().switchTo(target) else { Issue.record("expected refusal"); return }
+        #expect(reason.contains(".credentials.json"))
+        #expect(f.writes.count == count)
+        #expect(try Data(contentsOf: f.box.home.appending(path: ".claude/.credentials.json")) == utf8(claudeItem("a")))
+        #expect(try Data(contentsOf: f.configURL) == utf8(claudeConfig(claudeAccount("a"))))
+        #expect(!FileManager.default.fileExists(atPath: f.box.supportRoot.appending(path: "vault/claude-switch.json").path))
+    }
+
+    @Test(arguments: ["unchanged", "updated", "removed", "created", "keychainChanged"])
+    func `interrupted Claude switch repairs only its original fallback file`(state: String) async throws {
+        let f = try Fixture()
+        try await f.seedClaude("b")
+        let target = try await f.saveLive(.claude)
+        try await f.seedClaude("a")
+        let item = utf8(claudeItem("b", mcp: "live"))
+        let shadow = f.box.home.appending(path: ".claude/.credentials.json")
+        let original = utf8(claudeItem("old"))
+        var journal = ["target": target.id, "keychainBefore": sha256Hex(utf8(claudeItem("a"))),
+                       "accountBefore": sha256Hex(utf8(claudeAccount("a"))), "keychainAfter": sha256Hex(item)]
+        if state != "created" { journal["shadowBefore"] = sha256Hex(original) }
+        let fileChanged = state == "updated" || state == "created"
+        if state != "removed" {
+            try f.box.write("home/.claude/.credentials.json", claudeItem(fileChanged ? "c" : "old"))
+        }
+        try JSONEncoder().encode(journal).write(to: f.box.supportRoot.appending(path: "vault/claude-switch.json"))
+        let current = state == "keychainChanged" ? utf8(claudeItem("c")) : item
+        #expect(await f.box.keychain.write(service: claudeService, account: "tester", value: current) == .written)
+        await f.switcher().settleInterruptedSwitch()
+        if state == "keychainChanged" {
+            #expect(try Data(contentsOf: shadow) == original)
+            #expect(try Data(contentsOf: f.configURL) == utf8(claudeConfig(claudeAccount("a"))))
+            return
+        }
+        #expect(await f.liveKey(.claude) == "claude:b@example.com:org-b")
+        if state == "removed" {
+            #expect(!FileManager.default.fileExists(atPath: shadow.path))
+        } else {
+            #expect(try Data(contentsOf: shadow) == (state == "unchanged" ? item : utf8(claudeItem("c"))))
+        }
+    }
+
     @Test func `REQ/F03-AC-3.c7 a busy Claude lock refuses after the budget, a stale one is broken`() async throws {
         let f = try Fixture()
         try await f.seedClaude("b")
@@ -824,12 +878,16 @@ fileprivate final class Fixture: @unchecked Sendable {
         let journal = f.box.supportRoot.appending(path: "vault/claude-switch\(suffix).json")
         try #"{"target":"\#(target.id)","keychainBefore":"\#(sha256Hex(utf8(claudeItem("a"))))","accountBefore":"\#(sha256Hex(utf8(claudeAccount("a"))))"}"#
             .write(to: journal, atomically: true, encoding: .utf8)
+        try f.box.write("claude-work/.credentials.json", claudeItem("a"))
+        try f.box.write("home/.claude/.credentials.json", claudeItem("default"))
         // The app quit between the context's two writes: its Keychain item holds b, its config still names a.
         #expect(await f.box.keychain.write(service: contextService(work.path!), account: "tester", value: utf8(claudeItem("b"))) == .written)
         await f.switcher().settleInterruptedSwitch()
         #expect(FileManager.default.fileExists(atPath: journal.path))
         await f.switcher().settleInterruptedSwitch(contexts: [.default(.claude), work])
         #expect(await liveKey(f, work) == "claude:b@example.com:org-b")
+        #expect(try Data(contentsOf: f.box.root.appending(path: "claude-work/.credentials.json")) == utf8(claudeItem("b")))
+        #expect(try Data(contentsOf: f.box.home.appending(path: ".claude/.credentials.json")) == utf8(claudeItem("default")))
         #expect(!FileManager.default.fileExists(atPath: journal.path))
         #expect(await f.liveKey(.claude) == "claude:b@example.com:org-b")
     }

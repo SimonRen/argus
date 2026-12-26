@@ -6,6 +6,10 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). 
 
 ## [Unreleased]
 
+### Fixed
+
+- Argus pauses Claude Code switches that could overwrite a file-only login. After an interrupted switch, it also refreshes an unchanged fallback file from the selected profile’s Keychain item.
+
 ## [0.12.1] - 2026-12-26
 
 ### Fixed
